@@ -43,9 +43,17 @@ check('A3: 12 required component files (extension + root agent + art)', () => {
 });
 check('A4: run commits must equal the source checkout (both runs)', () => {
   for (const m of ['actions/runs/', 'head_sha', 'conclusion', 'created_at',
-      're-dispatch 01/02 after the last merge', '$beRun', '$rtRun']) {
+      '$beRun', '$rtRun']) {
     assert.ok(ps1.includes(m), m);
   }
+  // P72 : l egalite stricte est remplacee par une regle PROUVEE (comparaison
+  // des fichiers sources), pas supprimee. Un artefact plus ancien n est accepte
+  // que si AUCUN fichier source de son composant n a change ; sinon refus.
+  for (const m of ['compare/', 'equivalent_to', 'equivalent_to = $(if',
+      'fichier(s) source ont change', 're-dispatch 01/02']) {
+    assert.ok(ps1.includes(m), m);
+  }
+  assert.ok(!/head_sha -eq \$SudoStudioCommit \|\|/.test(ps1), 'pas de raccourci aveugle');
 });
 check('A5: P20 brand gate in the final package', () => {
   for (const m of ["nameShort -ne 'Sudo Studio'", 'differs from sudo-icon.svg',
