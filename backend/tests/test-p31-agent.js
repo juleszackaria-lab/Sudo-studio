@@ -224,6 +224,15 @@ async function main() {
     });
   }
   try {
+    // P72 : ce scenario teste le MECANISME D APPROBATION de la boucle modele
+    // (P52 : un tour se met en pause au lieu d echouer). Le produit active le
+    // chemin rapide sans modele (P72-0, prouve par test-p72-build-id.js B4),
+    // et une creation litterale n y demande pas d approbation : on desactive
+    // donc le chemin rapide ICI, pour cette couche-la uniquement. Le
+    // comportement du chemin rapide (creation sans approbation) est couvert
+    // par backend/tests/test-p70-fastpath.js.
+    const savedFast31 = process.env.SUDO_P70_FASTPATH;
+    process.env.SUDO_P70_FASTPATH = '0';
     await srv.start();
     assert.ok(srv.port > 0, 'handshake gave a port');
     n++; console.log('ok - D1: real server starts, handshake ok (port ' + srv.port + ')');
@@ -246,6 +255,8 @@ async function main() {
       else await new Promise((r) => setTimeout(r, 50));
     }
     assert.ok(reqId, 'approval requested while paused');
+    if (savedFast31 === undefined) delete process.env.SUDO_P70_FASTPATH;
+    else process.env.SUDO_P70_FASTPATH = savedFast31;
     assert.ok(!fs.existsSync(path.join(proj, 'hello.txt')), 'nothing written before approval');
     assert.strictEqual(paused, 1, 'turn paused once');
     n++; console.log('ok - D3: turn 1 pauses on approval, nothing written');
