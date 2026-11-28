@@ -5,6 +5,7 @@
 
 const http = require('http');
 const crypto = require('crypto');
+const path = require('path');
 const { createLogger, newCorr, corrFromReq, maskSecrets, gatherSessionInfo } = require('./journal');
 const { createStore } = require('./store');
 const { createRegistry } = require('./registry');
@@ -883,7 +884,12 @@ function startFromEnv() {
   app.server.listen(parsed.port, HOST, () => {
     const addr = app.server.address();
     const port = addr && addr.port ? addr.port : parsed.port;
-    try { log.sessionHeader(gatherSessionInfo({ build: 'sudo-agent/' + ver, provider: publicProvider(parsed.provider), port })); } catch (_) {}
+    try {
+      // P72-0 : la racine d installation permet de lire build-manifest.json
+      // (SHA agent/backend/runtime) et donc de savoir QUEL code tourne.
+      const instRoot = process.env.SUDO_STUDIO_ROOT || path.resolve(__dirname, '..', '..');
+      log.sessionHeader(gatherSessionInfo({ build: 'sudo-agent/' + ver, provider: publicProvider(parsed.provider), port: port, root: instRoot }));
+    } catch (_) {}
     // P63-B/P5/P6 : UN SEUL emplacement d'etat. L'ancien dossier global
     // (~/.sudo_studio/agent) n'est plus lu ni ecrit : il est DETECTE ici et
     // migre seulement si l'utilisateur a donne son accord explicite

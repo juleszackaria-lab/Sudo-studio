@@ -180,6 +180,15 @@ class AgentServer {
       if (this.logsDir) env.SUDO_STUDIO_LOGS = this.logsDir;
       if (this.storeDir) env.SUDO_AGENT_STORE = this.storeDir;
       if (this.version) env.SUDO_AGENT_VERSION = this.version;
+      // P72-0 : LE PRODUIT active le chemin rapide sans modele. Ce n est pas
+      // start.bat qui lance l agent (c est cette extension), donc la variable
+      // n etait JAMAIS posee dans le paquet installe : supprimer/lire/lister
+      // repartaient dans la boucle modele (delete refuse sur un dossier,
+      // boucles correctives, message avale). Un moteur nu garde le defaut
+      // historique (SUDO_P70_FASTPATH!=1) pour les suites existantes ; ici la
+      // valeur du produit est explicite et journalisee.
+      if (env.SUDO_P70_FASTPATH === undefined) env.SUDO_P70_FASTPATH = '1';
+      env.SUDO_P70_FASTPATH_SOURCE = (process.env.SUDO_P70_FASTPATH === undefined) ? 'produit' : 'env';
       const spawnOpts = { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env };
       this._lastSpawn = { cmd: target.cmd, args: target.args.slice(), windowsHide: true };
       let child = null;

@@ -135,9 +135,40 @@ function corrFromReq(req) {
 // ---------------------------------------------------------------------------
 // Session facts. Never throws, never includes secrets.
 // ---------------------------------------------------------------------------
+// P72-0 : identifiant de build REEL des trois composants. Le manifeste est
+// produit par le packager et livre DANS le paquet ; sans lui on ecrit
+// "inconnu" (jamais une valeur inventee).
+function readBuildManifest(root) {
+  const tried = [];
+  const cands = [];
+  if (root) cands.push(path.join(root, 'build-manifest.json'));
+  if (process.env.SUDO_STUDIO_ROOT) cands.push(path.join(process.env.SUDO_STUDIO_ROOT, 'build-manifest.json'));
+  for (const c of cands) {
+    tried.push(c);
+    try {
+      const raw = fs.readFileSync(c, 'utf8');
+      const mf = JSON.parse(raw);
+      const comps = mf && mf.components ? mf.components : {};
+      const get = (k) => (comps[k] && comps[k].commit ? String(comps[k].commit) : 'inconnu');
+      return {
+        found: true, path: c,
+        sudo_studio_commit: mf.sudo_studio_commit ? String(mf.sudo_studio_commit) : 'inconnu',
+        agent: get('agent'), backend: get('backend'), runtime: get('runtime'),
+      };
+    } catch (_) { /* candidat suivant */ }
+  }
+  return { found: false, path: null, tried: tried, sudo_studio_commit: 'inconnu',
+    agent: 'inconnu', backend: 'inconnu', runtime: 'inconnu' };
+}
+
 function gatherSessionInfo(opts) {
   opts = opts || {};
   const info = {};
+  try { info.buildId = readBuildManifest(opts.root || null); } catch (_) {
+    info.buildId = { found: false, sudo_studio_commit: 'inconnu', agent: 'inconnu', backend: 'inconnu', runtime: 'inconnu' };
+  }
+  try { info.fastpath = String(process.env.SUDO_P70_FASTPATH || '0'); } catch (_) { info.fastpath = '?'; }
+  try { info.fastpathSource = String(process.env.SUDO_P70_FASTPATH_SOURCE || (process.env.SUDO_P70_FASTPATH ? 'env' : 'defaut')); } catch (_) { info.fastpathSource = '?'; }
   try { info.build = String(opts.build || 'unknown'); } catch (_) { info.build = 'unknown'; }
   try { info.node = process.version; } catch (_) { info.node = '?'; }
   try { info.os = os.platform() + ' ' + os.release() + ' ' + os.arch(); } catch (_) { info.os = '?'; }
@@ -238,11 +269,18 @@ class AgentLogger {
       msg: 'session start',
       fields: { type: 'session', format: FORMAT_VERSION, facts },
     };
+    const bid = (facts.buildId && typeof facts.buildId === 'object') ? facts.buildId
+      : { found: false, agent: 'inconnu', backend: 'inconnu', runtime: 'inconnu', sudo_studio_commit: 'inconnu' };
     const banner = [
       '# === session start ' + e.ts + ' ===',
       '# build: ' + flatField(facts.build) + ' | node: ' + flatField(facts.node) + ' | os: ' + flatField(facts.os),
       '# cpu: ' + flatField(facts.cpu) + ' | provider: ' + flatField(typeof facts.provider === 'object' ? JSON.stringify(facts.provider) : facts.provider),
       '# ramMB: total=' + flatField(facts.ramTotalMB) + ' free=' + flatField(facts.ramFreeMB) + ' | port: ' + flatField(facts.port),
+      '# commit: agent=' + flatField(bid.agent) + ' backend=' + flatField(bid.backend) +
+        ' runtime=' + flatField(bid.runtime) + ' | source=' + flatField(bid.sudo_studio_commit) +
+        ' | manifest=' + flatField(bid.found ? bid.path : 'absent'),
+      '# chemin rapide: ' + flatField(facts.fastpath === '1' ? 'actif' : 'inactif') +
+        ' (SUDO_P70_FASTPATH=' + flatField(facts.fastpath) + ', source=' + flatField(facts.fastpathSource) + ')',
     ].join('\n');
     if (!this.fileOk) {
       try { process.stderr.write(banner + '\n'); } catch (_) {}
