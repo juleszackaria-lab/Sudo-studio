@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * SUDO STUDIO - P72-2 : ACCEPTATION T1..T12, lancee EXACTEMENT comme le
+ * SUDO STUDIO - P72-2 : ACCEPTATION T1..T13, lancee EXACTEMENT comme le
  * produit.
  *
  * Regles de cette suite (exigees par l'utilisateur) :
@@ -55,7 +55,24 @@ function stubProvider() {
       let raw = '';
       req.on('data', (c) => { raw += c; });
       req.on('end', () => {
-        try { chats.push(JSON.parse(raw)); } catch (_) { chats.push({}); }
+        let body = {};
+        try { body = JSON.parse(raw); } catch (_) { body = {}; }
+        chats.push(body);
+        // P72-T13 : quand la demande porte le marqueur MODULE-CALCUL, le faux
+        // modele demande une ECRITURE d outil. C est le seul moyen de prouver
+        // que le chemin rapide actif par defaut n a pas fait sauter la pause
+        // d approbation pour autant.
+        const msgs = body.messages || [];
+        const dernierUser = (msgs.filter((m) => m.role === 'user').pop() || {}).content || '';
+        const dejaEcrit = msgs.some((m) => m.role === 'tool' || m.role === 'tool_result' || (m.role === 'function'));
+        if (String(dernierUser).indexOf('MODULE-CALCUL') !== -1 && !dejaEcrit) {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ choices: [{ message: { content: '', tool_calls: [{
+            id: 'call-p72-t13', type: 'function',
+            function: { name: 'write', arguments: JSON.stringify({ file: 'genere.txt', content: 'bonjour p72\n' }) },
+          }] } }] }));
+          return;
+        }
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ choices: [{ message: { content: 'rien a faire' } }] }));
       });
@@ -268,6 +285,25 @@ function stubProvider() {
     check('T11 une consigne composee donne deux resultats distincts',
       fs.existsSync(path.join(proj, 'compose-a.txt')) && fs.existsSync(path.join(proj, 'compose-b.txt')),
       JSON.stringify(t11.out).slice(0, 200) + ' disque=' + fs.readdirSync(proj).join(','));
+
+    // ---------------------------------------------------------------- T13
+    // P72-1 n a pas ouvert de trou de securite : une ecriture decidee par le
+    // MODELE demande toujours l accord de l operateur, meme quand le chemin
+    // rapide est actif pour les operations explicites.
+    // T5 a laisse une question ouverte (c'est voulu) : le produit demande
+    // alors REPRENDRE / ABANDONNER. On abandonne la tache perimee, comme le
+    // ferait l'operateur, pour repartir d'un tour propre.
+    await tour(sid, 'ABANDONNER');
+    const chatsAvantT13 = stub.chats.length;
+    const t13 = await tour(sid, 'genere le MODULE-CALCUL dans le projet', { approvals: 1 });
+    check('T13 une ecriture du MODELE demande une approbation (le chemin rapide actif n ouvre pas de trou)',
+      t13.approuve >= 1, 'approbations=' + t13.approuve);
+    check('T13 la demande est bien passee au modele', stub.chats.length > chatsAvantT13,
+      'appels=' + (stub.chats.length - chatsAvantT13));
+    check('T13 le fichier n existe qu apres l accord',
+      fs.existsSync(path.join(proj, 'genere.txt')) &&
+      fs.readFileSync(path.join(proj, 'genere.txt'), 'utf8').indexOf('bonjour p72') !== -1,
+      'disque=' + fs.readdirSync(proj).join(','));
 
     // ---------------------------------------------------------------- T12
     if (process.env.SUDO_P72_REAL_MODEL === '1') {
