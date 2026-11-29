@@ -187,6 +187,7 @@ function Send-Turn {
   $toolNames = @()
   $approuve = 0
   $paused = $false
+  $errCode = ''
   while (-not $sr.EndOfStream) {
     $line = $sr.ReadLine()
     if ($line -eq $null) { break }
@@ -195,6 +196,15 @@ function Send-Turn {
     if ($payload -eq '' -or $payload -eq '[DONE]') { continue }
     try { $ev = $payload | ConvertFrom-Json } catch { continue }
     if ($ev.type -eq 'message.done') { $text = [string]$ev.text }
+    if ($ev.type -eq 'turn.error') {
+      # Une erreur de tour n'est jamais avalee : on garde le code et le texte
+      # pour que le rapport dise POURQUOI, pas seulement que ca a echoue.
+      $errCode = [string]$ev.code
+      $errText = [string]$ev.error
+      $text = ('ERREUR ' + $errCode + ' : ' + $errText)
+      $status = 'turn.error'
+      break
+    }
     if ($ev.type -eq 'turn.paused') {
       # P52 : le tour est SUSPENDU (approbation).
       #  - par defaut on accorde et on continue de lire le MEME flux : la duree
@@ -224,7 +234,7 @@ function Send-Turn {
     Start-Sleep -Milliseconds 1200
   }
   return [pscustomobject]@{ Text = $text; Stop = $stop; Status = $status; Ms = $sw.ElapsedMilliseconds
-    Paused = $paused; Approbations = $approuve }
+    Paused = $paused; Approbations = $approuve; Erreur = $errCode }
 }
 
 function New-Session {
@@ -346,7 +356,9 @@ try {
   $sw.Stop()
   $absent = -not (Test-Path -LiteralPath (Join-Path $ProjectDir 'docs\note.md'))
   $state = if ($absent -and $sw.ElapsedMilliseconds -le 5000) { 'PASS' } else { 'FAIL' }
-  Add-Row 'T1' 'supprimer un fichier' $state ('absent=' + $absent) $sw.ElapsedMilliseconds
+  $txt1 = ($r.Text -replace '\s+', ' ')
+  if ($txt1.Length -gt 120) { $txt1 = $txt1.Substring(0, 120) }
+  Add-Row 'T1' 'supprimer un fichier' $state ('absent=' + $absent + ' | ' + $txt1) $sw.ElapsedMilliseconds
 
   # On prend l empreinte de l arborescence AVANT la suppression du dossier :
   # c est l etat que "annule le run" doit restaurer a l identique (T3).
@@ -505,4 +517,9 @@ foreach ($l in ($fastLines + $surface + $env1)) { $txt += ('  ' + $l) }
 $txt | Set-Content -LiteralPath $report -Encoding ASCII
 
 Write-Host ('Rapport ecrit : ' + $report)
+if ($fail -gt 0 -and (Test-Path -LiteralPath $agentLog)) {
+  Write-Host ''
+  Write-Host '--- 40 dernieres lignes du journal de l agent (diagnostic) ---'
+  Get-Content -LiteralPath $agentLog | Select-Object -Last 40 | ForEach-Object { Write-Host $_ }
+}
 if ($fail -gt 0) { exit 1 } else { exit 0 }
