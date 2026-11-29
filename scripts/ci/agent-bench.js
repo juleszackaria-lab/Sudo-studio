@@ -22,6 +22,14 @@
  */
 'use strict';
 
+// P72-1 : ce banc mesure la BOUCLE MODELE (34 taches deterministes avec un faux
+// fournisseur). Le chemin rapide, actif par defaut dans le produit depuis P72,
+// traiterait certaines taches de fichiers SANS modele et le banc mesurerait
+// autre chose que ce qu'il annonce : on le coupe ici explicitement, comme un
+// utilisateur qui pose SUDO_P70_FASTPATH=0. L'activation par defaut est prouvee
+// par backend/tests/test-p72-product-acceptance.js (environnement vierge).
+process.env.SUDO_P70_FASTPATH = '0';
+
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
