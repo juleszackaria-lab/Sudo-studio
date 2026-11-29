@@ -55,8 +55,9 @@ function Add-Row {
   param([string]$Id, [string]$Name, [string]$State, [string]$Proof, [long]$Ms = -1)
   $script:Rows += [pscustomobject]@{ Id = $Id; Point = $Name; Etat = $State; Preuve = $Proof; Ms = $Ms }
   $tag = switch ($State) { 'PASS' { 'PASS' } 'FAIL' { 'FAIL' } 'SKIP' { 'SKIP' } default { 'INFO' } }
-  $ms = if ($Ms -ge 0) { (' ({0} ms)' -f $Ms) } else { '' }
-  Write-Host ('[{0}] {1} {2}{3} :: {4}' -f $tag, $Id, $Name, $ms, $Proof)
+  $msTxt = ''
+  if ($Ms -gt 0) { $msTxt = (' ({0} ms)' -f $Ms) }
+  Write-Host ('[{0}] {1} {2}{3} :: {4}' -f $tag, $Id, $Name, $msTxt, $Proof)
 }
 
 function Get-Sha256 {
@@ -66,12 +67,16 @@ function Get-Sha256 {
 }
 
 function Wait-Health {
-  param([int]$P, [int]$TimeoutSec = 40)
+  # /health exige le meme jeton que le reste de l API (aucune route publique) :
+  # sans l en-tete Authorization le serveur repond 401 et on croirait a tort
+  # que l agent n a pas demarre.
+  param([int]$P, [string]$Token, [int]$TimeoutSec = 40)
   $t0 = Get-Date
+  $hdr = @{ Authorization = ('Bearer ' + $Token) }
   while (((Get-Date) - $t0).TotalSeconds -lt $TimeoutSec) {
     try {
-      $r = Invoke-RestMethod -Uri ("http://127.0.0.1:{0}/health" -f $P) -TimeoutSec 2
-      if ($r) { return $true }
+      $r = Invoke-RestMethod -Uri ("http://127.0.0.1:{0}/health" -f $P) -Headers $hdr -TimeoutSec 2
+      if ($r -and $r.ok -eq $true) { return $true }
     } catch { Start-Sleep -Milliseconds 250 }
   }
   return $false
@@ -79,8 +84,56 @@ function Wait-Health {
 
 # Envoie un message et lit le flux SSE jusqu'a "turn.done". Renvoie le texte
 # final, la raison d'arret et la duree reelle.
+function Deny-Pending {
+  # Refuse la demande en attente (decision 'deny') : le tour se termine
+  # proprement en ANNULE et la place est liberee pour le message suivant.
+  param([string]$Token, [int]$P, [string]$SessionId)
+  $hdr = @{ Authorization = 'Bearer ' + $Token }
+  $n = 0
+  for ($i = 0; $i -lt 40; $i++) {
+    $q = $null
+    try { $q = Invoke-RestMethod -Uri ("http://127.0.0.1:{0}/sessions/{1}/approvals" -f $P, $SessionId) -Headers $hdr -TimeoutSec 5 } catch { $q = $null }
+    if ($q -ne $null -and $q.pending -ne $null -and $q.pending.Count -gt 0) {
+      $id = [string]$q.pending[0].id
+      $b = @{ requestId = $id; decision = 'deny' } | ConvertTo-Json -Compress
+      try {
+        $d = Invoke-RestMethod -Uri ("http://127.0.0.1:{0}/sessions/{1}/approvals" -f $P, $SessionId) -Method Post -Headers $hdr -ContentType 'application/json' -Body $b -TimeoutSec 10
+        if ($d -ne $null) { $n = $n + 1 }
+      } catch { }
+      return $n
+    }
+    Start-Sleep -Milliseconds 120
+  }
+  return $n
+}
+
+function Approve-Pending {
+  # Le produit DEMANDE l accord de l operateur : on repond par l API, comme le
+  # ferait le panneau. Renvoie le nombre d approbations accordees.
+  param([string]$Token, [int]$P, [string]$SessionId)
+  $hdr = @{ Authorization = 'Bearer ' + $Token }
+  $n = 0
+  for ($i = 0; $i -lt 40; $i++) {
+    $q = $null
+    try { $q = Invoke-RestMethod -Uri ("http://127.0.0.1:{0}/sessions/{1}/approvals" -f $P, $SessionId) -Headers $hdr -TimeoutSec 5 } catch { $q = $null }
+    if ($q -ne $null -and $q.pending -ne $null -and $q.pending.Count -gt 0) {
+      $id = [string]$q.pending[0].id
+      $b = @{ requestId = $id; decision = 'once' } | ConvertTo-Json -Compress
+      try {
+        $d = Invoke-RestMethod -Uri ("http://127.0.0.1:{0}/sessions/{1}/approvals" -f $P, $SessionId) -Method Post -Headers $hdr -ContentType 'application/json' -Body $b -TimeoutSec 10
+        if ($d -ne $null -and $d.status -eq 'accepted') { $n = $n + 1 }
+      } catch { }
+    } else {
+      if ($n -gt 0) { return $n }
+      Start-Sleep -Milliseconds 120
+    }
+  }
+  return $n
+}
+
 function Send-Turn {
-  param([string]$Token, [int]$P, [string]$SessionId, [string]$Prompt, [string]$Approve = '')
+  param([string]$Token, [int]$P, [string]$SessionId, [string]$Prompt, [string]$Approve = '',
+    [switch]$StopOnPause)
   $url = "http://127.0.0.1:{0}/sessions/{1}/messages" -f $P, $SessionId
   $body = @{ prompt = $Prompt } | ConvertTo-Json -Compress
   if ($Approve -ne '') { $body = @{ prompt = $Prompt; approve = $true } | ConvertTo-Json -Compress }
@@ -96,12 +149,44 @@ function Send-Turn {
   $rs = $req.GetRequestStream()
   $rs.Write($bytes, 0, $bytes.Length)
   $rs.Close()
-  $resp = $req.GetResponse()
+  $resp = $null
+  for ($essai = 1; $essai -le 2; $essai++) {
+    try { $resp = $req.GetResponse(); break }
+    catch {
+      $code = 0
+      try { $code = [int]$_.Exception.Response.StatusCode } catch { $code = 0 }
+      if ($code -eq 409 -and $essai -eq 1) {
+        # Un tour precedent se libere : on patiente, puis on reessaie.
+        Start-Sleep -Milliseconds 2000
+        $req = [System.Net.HttpWebRequest]::Create($url)
+        $req.Method = 'POST'
+        $req.ContentType = 'application/json'
+        $req.Headers.Add('Authorization', 'Bearer ' + $Token)
+        $req.Timeout = 120000
+        $req.ReadWriteTimeout = 120000
+        $req.ContentLength = $bytes.Length
+        $rs2 = $req.GetRequestStream()
+        $rs2.Write($bytes, 0, $bytes.Length)
+        $rs2.Close()
+        continue
+      }
+      $sw.Stop()
+      return [pscustomobject]@{ Text = ''; Stop = 'http_error'; Status = ('http_' + $code)
+        Ms = $sw.ElapsedMilliseconds; Paused = $false; Approbations = 0 }
+    }
+  }
+  if ($resp -eq $null) {
+    $sw.Stop()
+    return [pscustomobject]@{ Text = ''; Stop = 'http_error'; Status = 'http_inconnu'
+      Ms = $sw.ElapsedMilliseconds; Paused = $false; Approbations = 0 }
+  }
   $sr = New-Object IO.StreamReader($resp.GetResponseStream())
   $text = ''
   $stop = ''
   $status = ''
   $toolNames = @()
+  $approuve = 0
+  $paused = $false
   while (-not $sr.EndOfStream) {
     $line = $sr.ReadLine()
     if ($line -eq $null) { break }
@@ -110,6 +195,17 @@ function Send-Turn {
     if ($payload -eq '' -or $payload -eq '[DONE]') { continue }
     try { $ev = $payload | ConvertFrom-Json } catch { continue }
     if ($ev.type -eq 'message.done') { $text = [string]$ev.text }
+    if ($ev.type -eq 'turn.paused') {
+      # P52 : le tour est SUSPENDU (approbation).
+      #  - par defaut on accorde et on continue de lire le MEME flux : la duree
+      #    mesuree est celle du tour complet ;
+      #  - avec -StopOnPause on ne repond PAS : c est la preuve qu une
+      #    operation protegee a bien demande l accord (et qu elle n a rien fait).
+      $paused = $true
+      if ($StopOnPause) { break }
+      $approuve = $approuve + (Approve-Pending -Token $Token -P $P -SessionId $SessionId)
+      continue
+    }
     if ($ev.type -eq 'turn.done') {
       $stop = [string]$ev.stopReason
       $status = [string]$ev.status
@@ -120,7 +216,15 @@ function Send-Turn {
   $sr.Close()
   $resp.Close()
   $sw.Stop()
-  return [pscustomobject]@{ Text = $text; Stop = $stop; Status = $status; Ms = $sw.ElapsedMilliseconds }
+  if ($StopOnPause -and $paused) {
+    # On a CONSTATE la demande sans l accorder (c est la preuve). On la refuse
+    # maintenant pour que le tour se termine proprement (ANNULE) et libere la
+    # session ; sinon le message suivant recoit un 409 "tour deja en cours".
+    $refus = Deny-Pending -Token $Token -P $P -SessionId $SessionId
+    Start-Sleep -Milliseconds 1200
+  }
+  return [pscustomobject]@{ Text = $text; Stop = $stop; Status = $status; Ms = $sw.ElapsedMilliseconds
+    Paused = $paused; Approbations = $approuve }
 }
 
 function New-Session {
@@ -147,7 +251,11 @@ if (-not (Test-Path -LiteralPath $OutDir)) { New-Item -ItemType Directory -Path 
 $report = Join-Path $OutDir ('p72-banc-{0}.txt' -f $stamp)
 
 $serverJs = Join-Path $InstallDir 'sudo-agent\src\server.js'
-$agentLog = Join-Path $env:LOCALAPPDATA 'SudoStudio\logs\agent.log'
+# L etat de l agent vit dans %LOCALAPPDATA%\SudoStudio\agent (stateDir.js) et
+# les journaux dans son sous-dossier logs. On POSE SUDO_AGENT_HOME : le banc et
+# le moteur lisent alors le MEME chemin, au lieu de deux suppositions.
+$env:SUDO_AGENT_HOME = Join-Path $env:LOCALAPPDATA 'SudoStudio\agent'
+$agentLog = Join-Path $env:SUDO_AGENT_HOME 'logs\agent.log'
 Write-Host ''
 Write-Host 'SUDO STUDIO - P72 : banc du mode agent sur le paquet installe'
 Write-Host ('  installation : {0}' -f $InstallDir)
@@ -202,14 +310,13 @@ if ($env:SUDO_P70_FASTPATH -ne $null) {
 if (-not $env:SUDO_AGENT_PROVIDER) {
   $env:SUDO_AGENT_PROVIDER = '{"type":"local","baseUrl":"http://127.0.0.1:6000/v1","model":""}'
 }
-$env:SUDO_STUDIO_HOME = (Join-Path $env:LOCALAPPDATA 'SudoStudio')
 
 $logBefore = 0
 if (Test-Path -LiteralPath $agentLog) { $logBefore = (Get-Item -LiteralPath $agentLog).Length }
 
 $proc = Start-Process -FilePath $nodeExe.Source -ArgumentList @($serverJs) -PassThru -WindowStyle Hidden
 try {
-  if (-not (Wait-Health -P $Port)) {
+  if (-not (Wait-Health -P $Port -Token $token)) {
     Add-Row 'T0' 'serveur d agent demarre' 'FAIL' ('pas de /health sur ' + $Port)
     $script:Rows | Format-Table -AutoSize | Out-String | Write-Host
     exit 1
@@ -233,41 +340,41 @@ try {
 
   # --------------------------------------------------------------- T1 fichier
   $sw = [Diagnostics.Stopwatch]::StartNew()
+  # Send-Turn accorde lui-meme les approbations eventuelles (turn.paused) et
+  # poursuit la lecture : la duree mesuree est celle du tour complet.
   $r = Send-Turn -Token $token -P $Port -SessionId $sid -Prompt 'supprime docs/note.md'
-  # une suppression demande une confirmation : on approuve, puis on mesure
-  if ($r.Stop -like '*approval*' -or $r.Text -like '*confirmer*') {
-    $r = Send-Turn -Token $token -P $Port -SessionId $sid -Prompt 'oui' -Approve 'yes'
-  }
   $sw.Stop()
   $absent = -not (Test-Path -LiteralPath (Join-Path $ProjectDir 'docs\note.md'))
   $state = if ($absent -and $sw.ElapsedMilliseconds -le 5000) { 'PASS' } else { 'FAIL' }
   Add-Row 'T1' 'supprimer un fichier' $state ('absent=' + $absent) $sw.ElapsedMilliseconds
 
+  # On prend l empreinte de l arborescence AVANT la suppression du dossier :
+  # c est l etat que "annule le run" doit restaurer a l identique (T3).
+  $avantT2 = Snapshot-Tree -Root $ProjectDir
+
   # --------------------------------------------------------------- T2 dossier
   $t2 = Send-Turn -Token $token -P $Port -SessionId $sid -Prompt 'supprime le dossier .github'
   $annonce = ($t2.Text -match '(\d+)\s+fichier')
-  if ($t2.Stop -like '*approval*' -or $t2.Text -like '*confirmer*') {
-    $t2 = Send-Turn -Token $token -P $Port -SessionId $sid -Prompt 'oui' -Approve 'yes'
-  }
   $gone = -not (Test-Path -LiteralPath (Join-Path $ProjectDir '.github'))
   $state = if ($gone -and $t2.Ms -le 10000) { 'PASS' } else { 'FAIL' }
   Add-Row 'T2' 'supprimer un dossier (.github)' $state ('absent=' + $gone + ' nombre=' + $annonce) $t2.Ms
 
   # -------------------------------------------------------------- T3 annuler
-  $before = Snapshot-Tree -Root $ProjectDir
   $t3 = Send-Turn -Token $token -P $Port -SessionId $sid -Prompt 'annule le run'
-  $after = Snapshot-Tree -Root $ProjectDir
-  $state = if ($before -eq $after -and (Test-Path -LiteralPath (Join-Path $ProjectDir '.github'))) { 'PASS' } else { 'FAIL' }
-  Add-Row 'T3' 'annuler restaure a l identique' $state ('identique=' + ($before -eq $after)) $t3.Ms
+  $afterT2 = Snapshot-Tree -Root $ProjectDir
+  $identique = ($avantT2 -eq $afterT2)
+  $state = if ($identique) { 'PASS' } else { 'FAIL' }
+  Add-Row 'T3' 'annuler restaure a l identique' $state ('identique=' + $identique + ' .github=' + (Test-Path -LiteralPath (Join-Path $ProjectDir '.github'))) $t3.Ms
 
   # ------------------------------------------------------- T4 .github vs .git
   $t4a = Send-Turn -Token $token -P $Port -SessionId $sid -Prompt 'supprime .github'
   $githubParti = -not (Test-Path -LiteralPath (Join-Path $ProjectDir '.github'))
   New-Item -ItemType Directory -Path (Join-Path $ProjectDir '.git') -Force | Out-Null
   Set-Content -LiteralPath (Join-Path $ProjectDir '.git\config') -Value '[core]' -NoNewline
-  $t4b = Send-Turn -token $token -P $Port -SessionId $sid -Prompt 'supprime .git'
-  $gitReste = Test-Path -LiteralPath (Join-Path $ProjectDir '.git\config')
-  $demande = ($t4b.Text -match 'protege|confirmation|ATTENTION')
+  # -StopOnPause : on constate la demande d accord SANS l accorder.
+  $t4b = Send-Turn -token $token -P $Port -SessionId $sid -Prompt 'supprime .git' -StopOnPause
+  $gitReste = Test-Path -LiteralPath (Join-Path $ProjectDir '.git/config')
+  $demande = ($t4b.Paused -or ($t4b.Text -match 'protege|confirmation|ATTENTION'))
   $state = if ($githubParti -and $gitReste -and $demande) { 'PASS' } else { 'FAIL' }
   Add-Row 'T4' '.github part, .git protege' $state ('github_parti=' + $githubParti + ' git_intact=' + $gitReste)
 
@@ -279,6 +386,12 @@ try {
   $state = if ($snap5 -eq $snap5b -and $question) { 'PASS' } else { 'FAIL' }
   Add-Row 'T5' 'nom ambigu : rien supprime' $state ('disque_inchange=' + ($snap5 -eq $snap5b) + ' question=' + $question)
 
+  # ---------------------------------- T6 : le message suivant n est pas perdu
+  $t6 = Send-Turn -Token $token -P $Port -SessionId $sid -Prompt 'cree suite-t5.txt contenu: ok'
+  $cree6 = Test-Path -LiteralPath (Join-Path $ProjectDir 'suite-t5.txt')
+  $state = if ($cree6) { 'PASS' } else { 'FAIL' }
+  Add-Row 'T6' 'apres une question, le message suivant s execute' $state ('fichier=' + $cree6) $t6.Ms
+
   # ------------------------------------------------- T10 lire/lister/creer
   $t10a = Send-Turn -Token $token -P $Port -SessionId $sid -Prompt 'lis README.md'
   $t10b = Send-Turn -Token $token -P $Port -SessionId $sid -Prompt 'liste docs'
@@ -288,9 +401,15 @@ try {
   Add-Row 'T10' 'lire / lister / creer' $state ('lire=' + ($t10a.Text.Length -gt 0) + ' creer=' + $cree)
 
   # -------------------------------------------------------------- T11 composee
-  $t11 = Send-Turn -Token $token -P $Port -SessionId $sid -Prompt 'supprime doc-liste.md puis supprime docs'
-  $state = if (($t11.Text -match 'supprim') -and ($t11.Status -ne '')) { 'PASS' } else { 'FAIL' }
-  Add-Row 'T11' 'consigne composee (deux resultats)' $state (($t11.Text -replace '\s+', ' ').Substring(0, [Math]::Min(90, $t11.Text.Length)))
+  # Deux resultats DISTINCTS et verifiables sur le disque (la suppression, elle,
+  # passe par l approbation et est couverte par T1/T2).
+  $t11 = Send-Turn -Token $token -P $Port -SessionId $sid -Prompt 'cree c-a.txt contenu: un puis cree c-b.txt contenu: deux'
+  $ca = Test-Path -LiteralPath (Join-Path $ProjectDir 'c-a.txt')
+  $cb = Test-Path -LiteralPath (Join-Path $ProjectDir 'c-b.txt')
+  $state = if ($ca -and $cb) { 'PASS' } else { 'FAIL' }
+  $txt11 = ($t11.Text -replace '\s+', ' ')
+  if ($txt11.Length -gt 90) { $txt11 = $txt11.Substring(0, 90) }
+  Add-Row 'T11' 'consigne composee (deux resultats)' $state ('a=' + $ca + ' b=' + $cb + ' | ' + $txt11) $t11.Ms
 
   # --------------------------------------------- 3. journal : preuves du tour
   $journal = @()
@@ -310,24 +429,36 @@ try {
     $hasMcp = $last -match 'noms=[^ ]*mcp'
     $state = if (-not $hasSkill -and -not $hasMcp) { 'PASS' } else { 'FAIL' }
     Add-Row 'T8' 'surface d outils honnete' $state ($last.Trim())
+  } elseif ($SkipModel) {
+    Add-Row 'T8' 'surface d outils honnete' 'SKIP' 'aucun tour modele dans cette execution (-SkipModel) : la surface est prouvee par le job CI d acceptation'
   } else {
     Add-Row 'T8' 'surface d outils honnete' 'FAIL' 'aucune ligne "outils exposes"'
   }
-  $env1 = @($journal | Where-Object { $_ -match 'environnement \|' })
+  $env1 = @($journal | Where-Object { $_ -match 'outils PC \||environnement \|' })
   if ($env1.Count -gt 0) {
-    Add-Row 'T9' 'environnement (source unique)' 'PASS' ($env1[-1].Trim())
+    $ligne = $env1[-1]
+    # Une seule source : node trouve ET liste d absents coherente.
+    $trouves = 0
+    $m = [regex]::Match($ligne, 'trouves=(\d+)')
+    if ($m.Success) { $trouves = [int]$m.Groups[1].Value }
+    $state = if ($trouves -gt 0 -and $ligne -notmatch 'absents=[^ ]*node') { 'PASS' } else { 'FAIL' }
+    Add-Row 'T9' 'environnement (source unique)' $state $ligne.Trim()
   } else {
     Add-Row 'T9' 'environnement (source unique)' 'SKIP' 'aucune ligne'
   }
-  $audit = @($journal | Where-Object { $_ -match 'audit' })
-  if ($audit.Count -gt 0) { Add-Row 'T7' 'audit par le moteur' 'PASS' ($audit[-1].Trim()) }
-  else { Add-Row 'T7' 'audit par le moteur' 'SKIP' 'aucun audit lance dans ce banc' }
+  $t7 = Send-Turn -Token $token -P $Port -SessionId $sid -Prompt 'fais un audit de securite du projet'
+  $journal = @()
+  if (Test-Path -LiteralPath $agentLog) { $journal = Get-Content -LiteralPath $agentLog | Select-Object -Last 4000 }
+  $auditDet = @($journal | Where-Object { $_ -match 'audit deterministe' })
+  $reponse7 = ($t7.Text -match 'audit')
+  $state = if ($auditDet.Count -gt 0 -and $reponse7) { 'PASS' } else { 'FAIL' }
+  Add-Row 'T7' 'audit fait par le moteur (sans modele)' $state ('ligne=' + ($auditDet.Count -gt 0) + ' reponse=' + $reponse7) $t7.Ms
   $codes = @($journal | Where-Object { $_ -match 'await_choice|not_found|runtime_offline' })
   # Le journal GARDE les codes (c'est sa fonction) : on verifie donc que les
   # MESSAGES affiches n'en contiennent pas, pas le journal.
   $msgCodes = @($script:Rows | Where-Object { $_.Preuve -match 'await_choice|not_found|runtime_offline' })
-  if ($msgCodes.Count -eq 0) { Add-Row 'T6' 'aucun code interne dans les messages' 'PASS' 'aucun message ne montre un code' }
-  else { Add-Row 'T6' 'aucun code interne dans les messages' 'FAIL' ('messages=' + $msgCodes.Count) }
+  if ($msgCodes.Count -eq 0) { Add-Row 'D' 'aucun code interne dans les messages' 'PASS' 'aucun message ne montre un code' }
+  else { Add-Row 'D' 'aucun code interne dans les messages' 'FAIL' ('messages=' + $msgCodes.Count) }
 
   # ------------------------------------------------------- T12 : le modele
   if ($SkipModel) {
@@ -358,7 +489,7 @@ Write-Host ''
 Write-Host 'Ce que ce banc ne garantit PAS :'
 Write-Host '  - il ne cree ni ne verifie l installateur (utiliser verify-installed.ps1)'
 Write-Host '  - sans -SkipModel, T12 depend du VRAI modele charge dans le runtime'
-Write-Host '  - T7 (audit) est SKIP si aucun audit n a ete lance pendant le banc'
+Write-Host '  - T8 est SKIP si aucun tour modele n a tourne dans ce banc (-SkipModel)'
 
 $txt = @()
 $txt += ('SUDO STUDIO - P72 - banc du paquet installe - ' + $stamp)

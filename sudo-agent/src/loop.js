@@ -607,10 +607,12 @@ async function runTurn(opts) {
       }
     }
   }
-  if (!probe.ok) return fail(probe.code || 'provider_error', probe.error || 'fournisseur indisponible.');
   // P56-6: a step may run on another model (policy), when it is available.
+  // P72-T7 : le verdict du fournisseur n'est PAS rendu ici. L'audit deterministe
+  // et les operations de base ne dependent pas du modele : ils doivent aboutir
+  // meme runtime eteint. Le refus (runtime_offline / no_model) est rendu plus
+  // bas, juste avant le tour qui a REELLEMENT besoin du modele.
   const model = opts.modelOverride || provider.model || (probe.models && probe.models[0]) || '';
-  if (!model) return fail('no_model', 'Aucun modele charge sur le runtime local (liste des modeles vide).');
 
   // P54-3: custom command. "/name args" becomes the rendered template; an
   // unknown command is reported honestly (never a silent chat fallback).
@@ -733,6 +735,10 @@ async function runTurn(opts) {
       if (log) { try { log.warn('audit deterministe impossible', { error: String((e && e.message) || e).slice(0, 120) }, corr); } catch (_) {} }
     }
   }
+  // P72-T7 : ici commence le tour qui a besoin du modele. On rend maintenant,
+  // et seulement maintenant, le verdict du fournisseur.
+  if (!probe.ok) return fail(probe.code || 'provider_error', probe.error || 'fournisseur indisponible.');
+  if (!model) return fail('no_model', 'Aucun modele charge sur le runtime local (liste des modeles vide).');
   const base = { store, provider, sessionId, prompt: turnPrompt, corr, log, runs, onEvent, model, probeTimeoutMs, preProbe: probe, verify: opts.verify, runtimeWait, rwDeadline, maxIt: opts.maxIt, subDepth: opts.subDepth, allowedTools: Array.isArray(opts.allowedTools) ? opts.allowedTools : null, forceTools: opts.forceTools === true, readonly: opts.readonly === true };
   if (useTools) return _after(await toolsTurn(base, sessionNow, opts.toolsCtx));
   return _after(await legacyTurn(base, sessionNow));

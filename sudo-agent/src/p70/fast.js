@@ -337,4 +337,19 @@ function executeApproved(hold, input) {
   }
 }
 
-module.exports = { tryHandle, handleOne, executeApproved, PENDING, LAST_CKPT };
+// P72 : les demandes que le chemin rapide traite SANS modele, en une seule
+// question. Le serveur s'en sert pour ne pas faire patienter 180 s un runtime
+// absent avant une operation qui n'a pas besoin de lui.
+function isLocalOnly(prompt) {
+  const p = String(prompt || '');
+  if (!p.trim()) return false;
+  if (UNDO_RE.test(p)) return true;
+  try {
+    const it = require('./intent').parse(p);
+    if (it && (it.kind === 'file-op' || it.kind === 'composed')) return true;
+  } catch (_) { /* on ne decide rien sur une erreur */ }
+  return false;
+}
+
+module.exports = {
+  isLocalOnly, tryHandle, handleOne, executeApproved, PENDING, LAST_CKPT };

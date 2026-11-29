@@ -48,6 +48,39 @@ la branche journalise `turn start` (`choixEnAttente=n`) et prend ses textes dans
 produit et imprime chaque fait (duree, `turn.start`, ligne de journal, appels
 modele, fichiers, texte affiche, `pendingChoice`).
 
+
+## A-bis. Les operations locales ne dependent plus du runtime (P72-1b)
+
+Constate en essayant le banc sur le produit installe : `supprime docs/note.md`
+attendait **180 s** (« Runtime indisponible, reprise automatique ») avant meme
+d'essayer, parce que `server.js` sondait le fournisseur et patientait AVANT
+d'entrer dans le tour. Une operation de fichier n'a pourtant besoin ni du
+modele ni du runtime.
+
+Corrige :
+
+- `sudo-agent/src/server.js` : si la demande est locale
+  (`p70/fast.isLocalOnly()` : operation de base, consigne composee, « annule le
+  run ») ou un audit sans correction, le tour demarre **immediatement** ; seul
+  un tour qui a vraiment besoin du modele attend le runtime, puis echoue
+  franchement (`runtime_offline`) au lieu de faire patienter 3 minutes.
+- `sudo-agent/src/p70/fast.js` : `isLocalOnly()` est la **seule** reponse a la
+  question « cette demande a-t-elle besoin du modele ? » (le serveur ne
+  reimplemente pas la liste).
+- `sudo-agent/src/loop.js` : le verdict du fournisseur est rendu **apres**
+  l'audit deterministe, plus avant : « fais un audit de securite » aboutit
+  desormais runtime eteint, en 0 appel modele.
+
+Mesures sur le banc installe (reproduction locale du script, sans modele) :
+
+| Tour | Mesure |
+|---|---|
+| T1 supprimer un fichier | **93 ms** |
+| T2 supprimer un dossier | **29 ms** |
+| T3 annuler le run | **19 ms** (arborescence restauree a l'identique) |
+| T11 consigne composee | **18 ms**, deux fichiers crees |
+| T7 audit par le moteur | **21 ms**, 0 appel modele |
+
 ## B. Supprimer un fichier, un dossier — et ne PAS tout supprimer
 
 - fichier : supprime, **0 appel modele**, <= 5 s (T1) ;

@@ -241,7 +241,30 @@ function createApp(opts) {
         let finished = false;
         const finish = () => { if (!finished) { finished = true; try { res.end(); } catch (_) {} done(200); } };
         req.on('close', () => { abortRun(runs, id); finish(); });
-        if (!pre.ok) {
+        // P72 : une operation de base (supprimer, lire, lister, creer,
+        // renommer) ne depend NI du modele NI du runtime. Attendre 180 s le
+        // runtime avant meme d essayer serait un aveu, et un "supprime ce
+        // fichier" ne doit jamais patienter pour un modele qui n est pas la.
+        // On entre donc DIRECTEMENT dans le tour : le chemin rapide le traite ;
+        // s il refuse la demande, l echec est immediat et honnete.
+        let rapideSansRuntime = false;
+        try {
+          const rapideActif = String(process.env.SUDO_P70_FASTPATH === '0' ? '0' : '1') === '1';
+          const demande = String((body && body.prompt) || '');
+          if (rapideActif) {
+            // Une seule source : fast.isLocalOnly() (operations de base,
+            // consignes composees, "annule le run").
+            rapideSansRuntime = require('./p70/fast').isLocalOnly(demande);
+            // L'audit est une LECTURE faite par le moteur : il ne doit pas
+            // dependre du modele non plus (sauf demande de correction).
+            const sp = require('./smallpath');
+            const rt = require('./router');
+            if (sp.isAuditIntent(demande) && !rt.wantsFix(demande)) rapideSansRuntime = true;
+          }
+        } catch (_) { rapideSansRuntime = false; }
+        if (!pre.ok && rapideSansRuntime) {
+          if (log) { try { log.info('chemin rapide : tour lance sans attendre le runtime', { session: id }, corr); } catch (_) {} }
+        } else if (!pre.ok) {
           const w = await waitForRuntime(provider, {
             // P62-B1: fenetre de TEMPS (180 s par defaut, reduite par
             // SUDO_AGENT_RUNTIME_WAIT_MS dans les tests). Un port ferme n est
