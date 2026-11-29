@@ -115,7 +115,7 @@ jobs:
   #   - une etape echec-si-posée verifie que ce fichier de workflow ne la pose
   #     pas (controle negatif du test lui-meme).
   p72-product-acceptance:
-    name: P72 - acceptation T1..T12 (AgentServer, env vierge)
+    name: P72 - acceptation T1..T13 (AgentServer, env vierge)
     runs-on: ubuntu-22.04
     timeout-minutes: 25
     steps:
@@ -153,7 +153,7 @@ jobs:
 
       # Aucun bloc "env:" ici, volontairement : le job ne pose ni
       # SUDO_P70_FASTPATH ni profil de capacite.
-      - name: Acceptation T1..T12 (AgentServer.js, env vierge, fournisseur STUB)
+      - name: Acceptation T1..T13 (AgentServer.js, env vierge, fournisseur STUB)
         run: node backend/tests/test-p72-product-acceptance.js
 
       - name: Publier le journal de l agent (preuve)

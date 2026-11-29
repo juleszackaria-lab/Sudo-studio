@@ -58,7 +58,10 @@ modele, fichiers, texte affiche, `pendingChoice`).
 - nom ambigu : **une question en francais, rien n'est supprime** (T5) ;
 - apres une question, le message suivant s'execute (T6) ;
 - consigne composee (`cree a.txt puis cree b.txt`) : deux resultats distincts
-  (T11).
+  (T11) ;
+- **T13** : une ecriture decidee par le **modele** demande toujours l'accord de
+  l'operateur (`turn.paused`, `tool.start`, puis `tool.result`) — le chemin
+  rapide actif par defaut n'ouvre pas de trou de securite.
 
 ## C. Surface d'outils : ce qui n'est pas actif n'est pas expose
 
@@ -104,8 +107,8 @@ il l'est par le job CI « P71 modele reel » (fenetres 2048/4096/8192), et par
 - `scripts/agent-p72.ps1` : T0..T12 sur le **paquet installe**, chaque ligne
   `PASS/FAIL/SKIP` avec sa preuve (disque, journal, evenement). T12 est `SKIP`
   s'il n'y a pas de modele — jamais `PASS` par complaisance.
-- `backend/tests/test-p72-product-acceptance.js` : les memes points **par le
-  produit** (`AgentServer.js`, fournisseur STUB, **environnement vierge**),
+- `backend/tests/test-p72-product-acceptance.js` : les memes points (plus T13)
+  **par le produit** (`AgentServer.js`, fournisseur STUB, **environnement vierge**),
   lance en local et dans un job CI dedie.
 - `backend/tests/test-p72-l3-choice.js` et `scripts/ci/repro-l3.js` : L3.
 - Les bancs qui testent la **boucle modele** (`p49`, `p52-orch`, `p53`, `p59`,
@@ -124,10 +127,10 @@ Voir la section « Runs » ci-dessous : le paquet installe est construit depuis
 
 | Quoi | Reference |
 |---|---|
-| `main` Sudo-studio (code prouve) | `8e05a2d3d6b7400d1ac233e2f7554c0b180a971e` |
-| `main` (apres ce rapport, doc seulement) | `44a1ca2` |
+| `main` Sudo-studio (code prouve) | `6f1f7add7a96583a5b2d06c297a854eb910ce882` |
+| Run 00 sur `8e05a2d3` (14 jobs + P72) | `46241783694` — le job d'acceptation y est vert |
 | `00 - Test suite` | run `46241783694` — **15 jobs** (14 + `p72-product-acceptance`) |
-| Job `P72 - acceptation T1..T12 (AgentServer, env vierge)` | **success** — 23 checks, 0 echec, 1 skip (T12) |
+| Job `P72 - acceptation T1..T13 (AgentServer, env vierge)` | **success** — 23 checks, 0 echec, 1 skip (T12) sur `8e05a2d3` ; **26 checks** apres l'ajout de T13 |
 | Preuve dans ce job | `P72-1 en-tete agent.log : "chemin rapide: actif [source=produit]"` |
 | `01 - Build Backend EXE` | run `46241787568` — success |
 | `02 - Build Runtime` | run `46241789490` — success |
