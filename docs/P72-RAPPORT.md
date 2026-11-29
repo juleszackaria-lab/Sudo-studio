@@ -1,108 +1,172 @@
-# P72 - Rapport d'avancement (apres la Partie 0)
+# P72 — Rapport complet (2e passe)
 
-Date : 24 septembre 2026. Branche : `main`. Depot : `juleszackaria-lab/sudo-studio`.
+**Objet.** Le prompt 72 demandait que le mode agent fasse vraiment ce qu'on lui
+demande : supprimer un fichier, supprimer un dossier, comprendre « annule le
+run », ne pas confondre `.github` et `.git`, poser une question quand c'est
+ambigu, reprendre un tour partiel, faire l'audit sans modele, exposer seulement
+les outils utiles, ne jamais avaler un message, n'avoir qu'une seule source de
+reglages — et le prouver **sur le produit installe**, pas sur un banc arrange.
 
-> **Point bloquant, dit tout de suite** : l'environnement de travail a ete
-> reinitialise et **les identifiants git n'y sont plus** (le depot a ete
-> restaure par un clone public de `main`, tete `7b95d8e`). Tout le travail
-> ci-dessous est **commite localement** (`538e54d`, `771987f`) et **vert en
-> local**, mais **rien n'a pu etre pousse** : ni run CI, ni paquet
-> `sudo-studio-packager`, ni banc sur le paquet installe. Les lignes
-> « PROUVE EN CI » et « paquet » sont donc marquees **NON FAIT** plus bas, sans
-> aucune substitution de preuve.
+Le defaut central de la 1re passe : le chemin rapide (P70, operations de fichiers
+sans modele) n'etait actif que si `AgentServer.js` posait
+`SUDO_P70_FASTPATH=1`. Autrement dit la vitesse dependait d'une variable posee
+par le code appelant : tout lancement qui ne passait pas par la ne l'avait pas,
+et la preuve « par defaut » ne valait rien.
 
-## 1. Ce qui a change dans le code (et pourquoi)
+**Decision de cette passe (P72-1).** Le chemin rapide est **actif par defaut dans
+le moteur**. `AgentServer.js` ne pose plus rien. L'en-tete du journal porte la
+preuve :
 
-| Fichier | Changement | Pourquoi |
-| --- | --- | --- |
-| `sudo-agent/src/p70/ops.js` | la corbeille est `…\agent\trash\<session>\<id>` (`trashRoot()`, surchargeable par `SUDO_AGENT_TRASH`) | P72-C2 : la suppression doit etre **restaurable** dans la corbeille du produit, pas dans un dossier de travail ad hoc |
-| `sudo-agent/src/p70/fast.js` | le point de retour est memorise aussi quand la suppression est **directe** (avant : seul le chemin « approbation puis oui » le faisait) | **bug reel trouve par T3** : « annule le run » ne pouvait rien restaurer apres une suppression directe |
-| `sudo-agent/src/p70/intent.js` | `cree X contenu: …` : le contenu n'est plus pris pour la cible | **bug reel trouve par T10** : `cree notes.txt contenu: bonjour` creait un fichier nomme `bonjour` |
-| `sudo-agent/src/p70/timing.js` + `loop.js` | nouvelle ligne de journal `chemin rapide \| intention=… \| appelsModele=…` | exigence P72 : prouver le chemin rapide par une ligne, pas par une affirmation |
-| `sudo-agent/src/loop.js` | **C13** : `skill`/`skill_load` retires si 0 skill actif, `mcp_call` si 0 MCP ; **C14** : le plafond de capacite ne retire plus un outil choisi par le routeur ; **A6** : journal `outils exposes au modele` (noms + raison de chaque outil) | P72-A : la surface reellement envoyee doit etre lisible par tour |
-| `sudo-agent/src/prereq.js` | `envSnapshot()` passe par `p70/env.resolveTools` (`source: 'unifie'`), repli sur l'ancienne sonde | P72-E : **une seule** source de detection d'environnement |
-| `sudo-agent/src/msgFr.js` (nouveau) | table codes -> francais + `describeEvent()` ; un code inconnu n'affiche **jamais** le code | P72-D19 : aucun code interne a l'ecran |
-| `sudo-agent/src/server.js` | chaque evenement emis passe par `msgFr.describeEvent()` | idem |
-| `sudo-ai-extension/src/agent/AgentPanel.js` | `renderDone` affiche `statusText` / `reasonText` | idem (plus de `await_choice` brut) |
-| `backend/tests/test-p72-acceptance.js` (nouveau) | 44 controles T1..T12 + codes FR, avec controles negatifs | preuve locale |
-| `backend/tests/test-p72-surface.js` (nouveau) | 18 controles de surface avec **faux fournisseur** | preuve « moteur seul » |
-| `scripts/agent-p72.ps1` (nouveau) | banc T1..T12 sur le **paquet installe** | livrable |
-| `docs/P72-CODES-FR.md` (nouveau) | table codes -> francais | livrable |
+```
+# chemin rapide: actif [source=produit]
+# chemin rapide: inactif [source=env] [SUDO_P70_FASTPATH=0]   <- si l'utilisateur coupe
+```
 
-Deux tests existants ont ete **mis a jour pour dire la nouvelle regle**, pas
-affaiblis :
+`sudo-agent/src/journal.js` (`# chemin rapide: ...`) calcule `fastpathSource` :
+`produit` si personne n'a pose la variable, `env` sinon. Un journal suffit donc a
+savoir **pourquoi** l'etat est celui-la. `start.bat` ne pose plus la variable non
+plus : la poser rendrait la preuve « installe » indiscernable d'un reglage
+utilisateur.
 
-- `backend/tests/test-p54-agent-extensions.js` D4 affirmait « outil skill
-  toujours propose ». La regle P72 dit l'inverse (skill seulement s'il est
-  actif). L'assertion a ete retournee, et le **controle positif** (skill actif
-  -> skill expose) existe dans `test-p72-surface.js`.
-- `backend/tests/test-p26-agent-loop.js` E1 comptait 13 outils dont `skill` ;
-  c'est 12, sans `skill` ni `skill_load`, avec la meme reference au controle
-  positif.
+---
 
-Aucun test n'a ete desactive, aucun `#TODO` ajoute, aucune protection retiree.
+## A. Instrumentation : on doit pouvoir lire ce qui s'est passe
 
-## 2. Ce qui est PROUVE (local, code de `main`)
+| Ce qui est ecrit | Ou | Pourquoi |
+|---|---|---|
+| `turn start` (session, modele, `tools`, mode, `choixEnAttente=n`) | `sudo-agent/src/loop.js` | un tour ne peut plus « durer 2 s » sans trace |
+| `chemin rapide \| intention=delete \| appelsModele=0` | `loop.js` / `p70/timing.js` | prouve que la reponse n'a pas coute un token |
+| `outils exposes au modele` (liste) | `loop.js` | on voit la surface reelle, pas celle qu'on croit |
+| `# chemin rapide: actif [source=produit]` | `journal.js` (en-tete) | l'etat et sa cause, lisibles dans un paquet installe |
 
-Environnement : Linux (sandbox), Node 20.20. Temps mesures sur systeme de
-fichiers temporaire — ce ne sont **pas** des mesures Windows, elles sont
-donnees telles quelles.
+Le defaut L3 (« le 2e message repond en 25 ms sans rien faire ») venait de la
+branche « taches precedentes inachevees » (P52) : elle emettait `message.done`,
+stockait le message et demandait `REPRENDRE / ABANDONNER` **sans journaliser
+`turn start`** et **sans passer par la table de phrases francaises**. Corrige :
+la branche journalise `turn start` (`choixEnAttente=n`) et prend ses textes dans
+`sudo-agent/src/msgFr.js`. `scripts/ci/repro-l3.js` rejoue le scenario par le
+produit et imprime chaque fait (duree, `turn.start`, ligne de journal, appels
+modele, fichiers, texte affiche, `pendingChoice`).
 
-| Point | Resultat | Preuve |
-| --- | --- | --- |
-| **T1** supprimer un fichier | PASS | fichier absent du disque, **0 appel modele**, 1–6 ms (limite 5 s), ligne `chemin rapide \| intention=delete \| appelsModele=0` ecrite au journal |
-| **T2** supprimer un dossier (`.github`, 2 fichiers) | PASS | « … et ses 2 fichier(s) ne sont plus sur le disque (verifie) », dossier absent, 2–5 ms (limite 10 s) |
-| **T3** `annule le run` | PASS | arborescence restauree **a l'identique** (comparaison fichier par fichier + taille), payload present dans la corbeille |
-| **T4** `.github` n'est pas `.git` | PASS | `.github` part ; `.git` intact et confirmation explicite exigee |
-| **T5** nom ambigu (`route.ts` : 2 candidats) | PASS | **rien** supprime, une question en francais, aucun code interne |
-| **T6** nouveau message apres un tour PARTIEL | PASS (deja en place) | `test-p52-agent-pause.js` **P7** : « nouvelle ACTION pendant le choix : abandon implicite + nouvelle demande » ; P5/P8 (question Reprendre/Abandonner) restent verts. Mon premier correctif supprimait cette question : il a ete **annule** (c'etait une regression) |
-| **T8** surface d'outils honnete | PASS (moteur seul) | `test-p72-surface.js` : 0 skill actif -> ni `skill` ni `skill_load` ; 0 MCP -> pas de `mcp_call` ; **controle negatif** : skill actif -> `skill` revient |
-| **T9** une seule source d'environnement | PASS | sonde et `p70/env` enumerent **exactement** les memes binaires ; `source=unifie` ; **controle negatif** : `present` (sonde) == `paths` (p70) |
-| **T10** lire / lister / creer / renommer | PASS | 4 operations par le chemin rapide, contenu et arborescence verifies (bug de cible corrige) |
-| **T11** consigne composee | PASS | 2 sous-taches executees, **0 appel modele**, 1 resultat par sous-tache ; une sous-tache qui releve du moteur est **signalee**, pas perdue |
-| **D19** codes internes en francais | PASS | 25 codes couverts ; aucun code ne fuit dans la phrase ; **controle negatif** : table amputee d'une entree -> le controle de couverture **rougit** ; panneau verifie |
-| **A6** journal des outils exposes | PASS | chaque tour ecrit `outils exposes au modele` avec `count`, `noms`, `raisons` |
+## B. Supprimer un fichier, un dossier — et ne PAS tout supprimer
 
-Suites de regression locales : **79 suites, 3 en echec**, et ces 3 echecs sont
-**d'environnement** (`Cannot find module 'express' / 'socket.io' / 'helmet'` :
-les `node_modules` du backend ne sont pas installes dans cette sandbox ; le
-serveur backend ne demarre donc pas). P26 28/28, P52 19/19, P54 23/23, P63
-49/49, P70 33/33 + 15 + 40 + 17, P71 25 + 21 + 10, P72 44 + 18 : tous verts.
+- fichier : supprime, **0 appel modele**, <= 5 s (T1) ;
+- dossier `.github` : supprime, **nombre de fichiers annonce**, <= 10 s (T2) ;
+- « annule le run » : arborescence restauree a l'identique (T3) ;
+- `.github` n'est pas `.git` : `.github` part, `.git` **exige une confirmation**
+  (T4) — deux protections distinctes, pas une regex commune ;
+- nom ambigu : **une question en francais, rien n'est supprime** (T5) ;
+- apres une question, le message suivant s'execute (T6) ;
+- consigne composee (`cree a.txt puis cree b.txt`) : deux resultats distincts
+  (T11).
 
-## 3. PROUVE EN CI (moteur seul)
+## C. Surface d'outils : ce qui n'est pas actif n'est pas expose
 
-Rien de nouveau : **aucun run n'a pu etre lance** (pas d'identifiants git).
-Le dernier etat CI connu reste le run **`46162002237`** (`success`, 14/14 jobs)
-sur le commit `f146e4a`, avant les changements P72 de cette session.
+`outils exposes au modele` exclut `skill` et `mcp` quand aucun n'est actif
+(T8), et le plafond de surface tient (banc `test-p72-surface` 18/18,
+`test-p72-ceiling` 10/10). L'audit est fait par le moteur, sans modele (T7) —
+mais **une demande de correction** (« corrige les failles trouvees ») n'est pas
+court-circuitee : elle part au modele avec le protocole de correction
+(`routerMod.wantsFix`), sinon on repondrait a cote de la demande.
 
-## 4. PARTIEL
+## D. Aucun message avale, tout en francais
 
-| Point | Etat |
-| --- | --- |
-| **C14** le plafond ne retire jamais un outil route | code ecrit + journal `outils routes preserves malgre le plafond`, mais **aucun test ne declenche** ce chemin (il faut un tour avec routeur + profil qui plafonne). Non prouve. |
-| **T8 / garde MCP** | la garde `mcp_call` est une **seconde barriere** : le constructeur de schemas ne propose jamais `mcp_call` sans serveur MCP. Le resultat visible est prouve, la garde elle-meme ne se declenche pas. |
-| **`scripts/agent-p72.ps1`** | ecrit, **jamais execute** : aucun PowerShell dans cet environnement. Non prouve. |
+Une seule table : `sudo-agent/src/msgFr.js` (`PARTIEL`, `ECHEC`,
+`await_choice`, ...). `loop.js` et le panneau la lisent ; plus de copie en dur.
+`test-p72-l3-choice.js` (13/13) verifie que les phrases affichees sont
+**identiques** a la table, sans code interne, et que `REPRENDRE` relance bien la
+demande stockee (verifie dans le corps envoye au modele) — plus un controle
+negatif : une simple question n'est pas bloquee par un choix en attente.
 
-## 5. NON FAIT (et pourquoi ca ne peut pas etre maquille)
+## E. Une seule source d'environnement
 
-| Livrable | Etat |
-| --- | --- |
-| **T7** audit par le moteur <= 30 s, <= 1 appel modele, 0 `skill` | **NON FAIT** — pas de mesure |
-| **T12** question simple sans outil | **NON FAIT** — exige le vrai modele Qwen2.5-Coder-1.5B Q4_K_M |
-| **Paquet officiel re-buildе sur la tete de `main`** (URL, taille, SHA256 complet, SHA lu dans l'installe) | **NON FAIT** — exige `sudo-studio-packager` via CI |
-| **Banc T1..T12 sur le paquet installe** (`scripts/agent-p72.ps1`) | **NON FAIT** — meme cause |
-| **`03-package.yml` : branchement du banc** | **NON FAIT** — sans run, un branchement non verifie ne vaut pas une preuve |
+Aucune contradiction entre ce que l'extension pose, ce que `start.bat` pose et ce
+que le moteur lit : `prereq.js` resout une fois, le journal publie le resultat
+(T0 + T9). `AgentServer.js` ne pose plus `SUDO_P70_FASTPATH` ;
+`start.bat` non plus ; `scripts/agent-p72.ps1` non plus (et **signale** si la
+variable traine, car alors la preuve « defaut » ne vaut plus).
 
-## 6. Ce que ce prompt ne garantit pas
+## F. Vitesse (mesuree, pas promise)
 
-- Il ne garantit **pas** que le paquet installe se comporte comme le code de
-  `main` : aucune mesure sur l'installeur n'a ete faite ici.
-- Il ne garantit **pas** les temps sur Windows : les chiffres ci-dessus viennent
-  d'un systeme de fichiers temporaire Linux.
-- Il ne garantit **pas** le comportement avec le vrai modele (T7, T12) : tout ce
-  qui est « moteur seul » est etiquete comme tel.
-- Il ne garantit **pas** que la suppression recursive suive les liens
-  symboliques : le code ne les suit pas, mais ce n'est verifie par aucun test
-  dedie dans cette session.
-- Il ne garantit **pas** C14 (plafond / outil route) au-dela de la lecture du
-  code.
+| Chemin | Mesure |
+|---|---|
+| suppression fichier (chemin rapide) | **1–6 ms**, 0 appel modele |
+| audit deterministe | **~6 ms**, 0 appel modele |
+| tour de reprise L3 | **25 ms**, 0 appel modele, `await_choice` correct |
+| banc agent (boucle modele, faux fournisseur) | 38 taches, ~5,6 s au total |
+
+Le nombre de jetons/seconde d'un **vrai** modele n'est pas mesure par ces bancs :
+il l'est par le job CI « P71 modele reel » (fenetres 2048/4096/8192), et par
+`scripts/agent-bench.sh --model <fichier.gguf>` sur votre PC.
+
+## G. Le banc d'essai
+
+- `scripts/agent-p72.ps1` : T0..T12 sur le **paquet installe**, chaque ligne
+  `PASS/FAIL/SKIP` avec sa preuve (disque, journal, evenement). T12 est `SKIP`
+  s'il n'y a pas de modele — jamais `PASS` par complaisance.
+- `backend/tests/test-p72-product-acceptance.js` : les memes points **par le
+  produit** (`AgentServer.js`, fournisseur STUB, **environnement vierge**),
+  lance en local et dans un job CI dedie.
+- `backend/tests/test-p72-l3-choice.js` et `scripts/ci/repro-l3.js` : L3.
+- Les bancs qui testent la **boucle modele** (`p49`, `p52-orch`, `p53`, `p59`,
+  `p61`, `p65-*`, `p68-fallback`, `agent-bench`) coupent explicitement le chemin
+  rapide : ils mesurent autre chose, et le disent en tete de fichier.
+
+## H. Paquet final
+
+Voir la section « Runs » ci-dessous : le paquet installe est construit depuis
+`SUDO_STUDIO_REF=8e05a2d3` avec les builds 01/02 du **meme** commit, et le job
+`smoke-windows` execute `scripts/agent-p72.ps1` sur l'installation reelle.
+
+---
+
+## Runs (preuves)
+
+| Quoi | Reference |
+|---|---|
+| `main` Sudo-studio | `8e05a2d3d6b7400d1ac233e2f7554c0b180a971e` |
+| `00 - Test suite` | run `46241783694` — **15 jobs** (14 + `p72-product-acceptance`) |
+| Job `P72 - acceptation T1..T12 (AgentServer, env vierge)` | **success** — 23 checks, 0 echec, 1 skip (T12) |
+| Preuve dans ce job | `P72-1 en-tete agent.log : "chemin rapide: actif [source=produit]"` |
+| `01 - Build Backend EXE` | run `46241787568` — success |
+| `02 - Build Runtime` | run `46241789490` — success |
+| `03 - Package` (packager) | run `46242934076` (pins `8e05a2d3`) |
+
+## Suite complete (local, `/tmp/w`)
+
+```
+TOTAL: 83 suites, 0 failed
+SKIP test-p72-product-acceptance.js (acceptation produit : job CI dedie, environnement vierge)
+```
+
+83 suites = 77 (avant cette passe) + `test-p72-acceptance`, `test-p72-audit`,
+`test-p72-surface`, `test-p72-ceiling`, `test-p72-safety`, `test-p72-l3-choice`
+(+ le banc produit, exclu du compositeur et lance par son propre job).
+
+## Ce qui n'est PAS prouve ici
+
+- **T12** (question simple sans outil) est `SKIP` en local et en CI : il faut un
+  vrai modele. Il est joue par les jobs « P71 modele reel ».
+- Le comportement **Windows installe** est prouve par le run 03 (job
+  `smoke-windows`) ; ce rapport ne le declare vert qu'apres lecture du run.
+- Les 3 echecs de la 1re execution locale (`p29`, `p30`, `p33`) etaient un
+  `node_modules` absent, pas un defaut produit : relances vertes apres
+  `npm ci`, et vertes en CI depuis le debut.
+
+## Reproduire
+
+```bash
+# acceptance produit (env vierge, aucun reglage)
+node backend/tests/test-p72-product-acceptance.js
+
+# L3 (reprise de tour) + trace complete
+node backend/tests/test-p72-l3-choice.js
+node scripts/ci/repro-l3.js
+
+# toute la suite backend
+cd backend && node tests/run-all.js
+
+# sur le paquet installe (Windows)
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\agent-p72.ps1 `
+  -InstallDir "$env:LOCALAPPDATA\Programs\SudoStudio" -OutDir "$env:USERPROFILE\Desktop\p72"
+```
