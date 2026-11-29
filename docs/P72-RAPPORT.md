@@ -124,7 +124,8 @@ Voir la section « Runs » ci-dessous : le paquet installe est construit depuis
 
 | Quoi | Reference |
 |---|---|
-| `main` Sudo-studio | `8e05a2d3d6b7400d1ac233e2f7554c0b180a971e` |
+| `main` Sudo-studio (code prouve) | `8e05a2d3d6b7400d1ac233e2f7554c0b180a971e` |
+| `main` (apres ce rapport, doc seulement) | `44a1ca2` |
 | `00 - Test suite` | run `46241783694` — **15 jobs** (14 + `p72-product-acceptance`) |
 | Job `P72 - acceptation T1..T12 (AgentServer, env vierge)` | **success** — 23 checks, 0 echec, 1 skip (T12) |
 | Preuve dans ce job | `P72-1 en-tete agent.log : "chemin rapide: actif [source=produit]"` |

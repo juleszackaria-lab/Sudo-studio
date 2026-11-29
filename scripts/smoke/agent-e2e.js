@@ -303,7 +303,12 @@ async function modeE2e(o) {
     const sid = s.body.id;
     rec('e2e-session', true, sid);
     // P52: approvals PAUSE the turn (resumable): the stream stays open.
-    const t1p = sse('/sessions/' + sid + '/messages', { prompt: 'cree hello.txt' });
+    // P72-1 : "cree hello.txt" n'est PLUS un tour modele — c'est le chemin
+    // rapide (0 appel modele, 1-6 ms), et c'est le comportement voulu. Pour
+    // prouver la pause d'approbation il faut une demande que SEUL le modele
+    // traite : on lui donne une tache de generation sans cible explicite, et
+    // le fournisseur scripte ci-dessus demande justement l'outil "write".
+    const t1p = sse('/sessions/' + sid + '/messages', { prompt: 'ajoute un module de calcul au projet' });
     let reqId = null;
     for (let i = 0; i < 200 && !reqId; i++) {
       const q = await api('GET', '/sessions/' + sid + '/approvals');
