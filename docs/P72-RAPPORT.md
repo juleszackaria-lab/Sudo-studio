@@ -167,7 +167,7 @@ Voir la section « Runs » ci-dessous : le paquet installe est construit depuis
 | Preuve dans ce job | `P72-1 en-tete agent.log : "chemin rapide: actif [source=produit]"` |
 | `01 - Build Backend EXE` | run `46241787568` — success |
 | `02 - Build Runtime` | run `46241789490` — success |
-| `03 - Package` (packager) | run `46242934076` (pins `8e05a2d3`) |
+| `03 - Package` (packager) | run **`46283797505` = success** (pins `5ea5efe`, ref `bae5634`) |
 
 ## Suite complete (local, `/tmp/w`)
 
@@ -179,6 +179,64 @@ SKIP test-p72-product-acceptance.js (acceptation produit : job CI dedie, environ
 83 suites = 77 (avant cette passe) + `test-p72-acceptance`, `test-p72-audit`,
 `test-p72-surface`, `test-p72-ceiling`, `test-p72-safety`, `test-p72-l3-choice`
 (+ le banc produit, exclu du compositeur et lance par son propre job).
+
+
+## H-bis. Pourquoi le paquet etait rouge — et ce qui l'a rendu vert
+
+Le banc sur le paquet installe echouait (PASS=6 FAIL=9) alors que **le produit
+allait bien**. Trois faits, lus dans le journal du job :
+
+```
+[session] provider: {"type":"local","model":""}
+POST /sessions/1f621e6586af8bc4/messages  code=502  ms=2     (x11)
+```
+
+1. le banc lançait le serveur installe en pointant un runtime **absent**
+   (`127.0.0.1:6000`). Le serveur refuse alors le tour **avant** d'entrer dans
+   la boucle : `502`, zero evenement, donc « rien ne marche » ;
+2. `PASS 6` venait des seules lignes qui ne dependent pas d'un tour (fichier
+   installe, projet d'essai, sante, en-tete du journal) ;
+3. `T3` etait un **faux positif** (il comparait deux fois un disque intact) et
+   `T8/T9` lisaient des lignes de journal qu'aucun tour n'avait ecrites.
+
+**La logique du job vert** (celui qui marchait deja) est celle d'`agent-e2e.js` :
+lancer le serveur installe avec un **faux fournisseur local** qui repond
+`/v1/models`. On l'a appliquee telle quelle :
+
+- `scripts/smoke/p72-stub.js` : faux fournisseur OpenAI (models + chat), aucun
+  modele simule (T12 n'est donc jamais invente) ;
+- `scripts/agent-p72.ps1` : demarre ce stub et le pose en `SUDO_AGENT_PROVIDER`
+  (baseUrl **sans** `/v1` : le moteur ajoute lui-meme `/v1/models` — c'est ce
+  detail qui donnait un 404 puis un 502).
+
+Deux vrais correctifs produit sont sortis de ce diagnostic (ils restent dans le
+moteur livre) :
+
+- une demande **locale** ne patiente plus 180 s un runtime absent ;
+- un fournisseur mal configure (`brief 502`) ne coupe plus le chemin rapide ni
+  l'audit : la demande locale passe **avant** le verdict du fournisseur.
+
+Resultat sur le paquet installe (Windows, run 03 `46283797505`) :
+
+```
+[PASS] T0 chemin rapide actif PAR DEFAUT (preuve en-tete) :: # chemin rapide: actif [source=produit]
+[PASS] T1 supprimer un fichier (772 ms) :: absent=True
+[PASS] T2 supprimer un dossier (.github) (634 ms) :: absent=True nombre=True
+[PASS] T3 annuler restaure a l identique (622 ms) :: identique=True restaure=True t2_avait_supprime=True
+[PASS] T4 .github part, .git protege :: github_parti=True git_intact=True
+[PASS] T5 nom ambigu : rien supprime :: disque_inchange=True question=True
+[PASS] T6 apres une question, le message suivant s execute (594 ms) :: fichier=True
+[PASS] T10 lire / lister / creer :: lire=True creer=True
+[PASS] T11 consigne composee (deux resultats) (607 ms) :: a=True b=True
+[PASS] T8 surface d outils honnete :: outils exposes au modele | count=12 noms=read,list,grep,write,edit,delete,rename,bash,append,mkdir,reply,done
+[PASS] T9 environnement (source unique) :: outils PC | trouves=...
+[PASS] T7 audit fait par le moteur (sans modele) (721 ms) :: ligne=True reponse=True
+[PASS] T12 question simple sans outil :: Resultat : combien font 1 + 1 ? = 2
+PASS=19 FAIL=0 SKIP=0
+```
+
+Le meme job porte aussi : `SMOKE RESULT: SUCCESS (21 checks)`,
+`AGENT-E2E RESULT: SUCCESS (18 checks)`, `matrix ... gate=PASS`.
 
 ## Ce qui n'est PAS prouve ici
 
