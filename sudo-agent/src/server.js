@@ -229,24 +229,11 @@ function createApp(opts) {
         let pre = null;
         try { pre = await probeProvider(provider, { timeoutMs: 4000 }); }
         catch (e) { pre = { ok: false, code: 'provider_error', error: String((e && e.message) || e) }; }
-        if (!pre.ok && pre.code !== 'runtime_offline') { sendJson(res, 502, { code: pre.code, error: pre.error }); done(502); return; }
-        // Stream.
-        res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache', Connection: 'keep-alive', 'X-Correlation-Id': corr });
-        const emit = (type, obj) => {
-          // P72-D19 : chaque evenement porte aussi sa phrase francaise.
-          try { obj = msgFr.describeEvent(obj); } catch (_) {}
-          try { res.write('event: ' + type + '\ndata: ' + JSON.stringify(obj) + '\n\n'); }
-          catch (_) {}
-        };
-        let finished = false;
-        const finish = () => { if (!finished) { finished = true; try { res.end(); } catch (_) {} done(200); } };
-        req.on('close', () => { abortRun(runs, id); finish(); });
-        // P72 : une operation de base (supprimer, lire, lister, creer,
-        // renommer) ne depend NI du modele NI du runtime. Attendre 180 s le
-        // runtime avant meme d essayer serait un aveu, et un "supprime ce
-        // fichier" ne doit jamais patienter pour un modele qui n est pas la.
-        // On entre donc DIRECTEMENT dans le tour : le chemin rapide le traite ;
-        // s il refuse la demande, l echec est immediat et honnete.
+        // P72 : une demande LOCALE (operation de base, consigne composee,
+        // "annule le run", audit sans correction) ne depend pas du fournisseur.
+        // On calcule donc cette reponse AVANT de refuser le tour pour cause de
+        // fournisseur : sinon un modele mal configure renvoyait 502 et le
+        // chemin rapide n avait meme pas la parole.
         let rapideSansRuntime = false;
         try {
           const rapideActif = String(process.env.SUDO_P70_FASTPATH === '0' ? '0' : '1') === '1';
@@ -262,6 +249,18 @@ function createApp(opts) {
             if (sp.isAuditIntent(demande) && !rt.wantsFix(demande)) rapideSansRuntime = true;
           }
         } catch (_) { rapideSansRuntime = false; }
+        if (!pre.ok && pre.code !== 'runtime_offline' && !rapideSansRuntime) { sendJson(res, 502, { code: pre.code, error: pre.error }); done(502); return; }
+        // Stream.
+        res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache', Connection: 'keep-alive', 'X-Correlation-Id': corr });
+        const emit = (type, obj) => {
+          // P72-D19 : chaque evenement porte aussi sa phrase francaise.
+          try { obj = msgFr.describeEvent(obj); } catch (_) {}
+          try { res.write('event: ' + type + '\ndata: ' + JSON.stringify(obj) + '\n\n'); }
+          catch (_) {}
+        };
+        let finished = false;
+        const finish = () => { if (!finished) { finished = true; try { res.end(); } catch (_) {} done(200); } };
+        req.on('close', () => { abortRun(runs, id); finish(); });
         if (!pre.ok && rapideSansRuntime) {
           if (log) { try { log.info('chemin rapide : tour lance sans attendre le runtime', { session: id }, corr); } catch (_) {} }
         } else if (!pre.ok) {
