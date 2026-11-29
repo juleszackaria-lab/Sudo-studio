@@ -33,6 +33,8 @@
     -Port        port du serveur d'agent lance ici (defaut 7391)
     -OutDir      dossier des preuves (defaut : Bureau)
     -SkipModel   n'execute pas T12 (elle est SKIP, jamais PASS)
+    -ProviderUrl fournisseur OpenAI deja lance (defaut : stub local
+                 scripts/smoke/p72-stub.js, pour ne dependre d'aucun runtime)
     -KeepProject ne supprime pas le projet d'essai a la fin
 
   ASCII only. Aucun secret affiche : le jeton est genere ici, jamais ecrit.
@@ -45,7 +47,8 @@ param(
   [int]$Port = 7391,
   [string]$OutDir = (Join-Path ([Environment]::GetFolderPath('Desktop')) 'p72'),
   [switch]$SkipModel,
-  [switch]$KeepProject
+  [switch]$KeepProject,
+  [string]$ProviderUrl = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -317,8 +320,43 @@ $env:SUDO_AGENT_PORT = [string]$Port
 if ($env:SUDO_P70_FASTPATH -ne $null) {
   Write-Host ('ATTENTION : SUDO_P70_FASTPATH est posee (' + $env:SUDO_P70_FASTPATH + ') : la preuve "defaut" ne vaut plus.')
 }
-if (-not $env:SUDO_AGENT_PROVIDER) {
-  $env:SUDO_AGENT_PROVIDER = '{"type":"local","baseUrl":"http://127.0.0.1:6000/v1","model":""}'
+# P72 : le fournisseur. Le banc ne doit PAS dependre d'un runtime de modele :
+# le job vert de reference (agent-e2e.js) lance deja le serveur installe avec un
+# fournisseur STUB qui repond /v1/models. Sans cela, un runtime absent fait
+# repondre 502 au serveur et PLUS RIEN ne semble marcher, alors que le chemin
+# rapide n'a jamais eu la parole. On fait donc la meme chose ici :
+#   - -ProviderUrl fourni  : on l'utilise tel quel ;
+#   - sinon                : on lance scripts/smoke/p72-stub.js (faux fournisseur
+#                            local) et on pointe le moteur dessus.
+# Le stub ne prouve AUCUN modele : T12 reste SKIP pour cette raison.
+$stubProc = $null
+if ($ProviderUrl -ne '') {
+  $env:SUDO_AGENT_PROVIDER = ('{"type":"local","baseUrl":"' + $ProviderUrl + '","model":"stub-p72"}')
+  Add-Row 'T0' 'fournisseur' 'PASS' ('fourni : ' + $ProviderUrl)
+} elseif (-not $env:SUDO_AGENT_PROVIDER) {
+  $stubJs = Join-Path $PSScriptRoot 'smoke\p72-stub.js'
+  if (Test-Path -LiteralPath $stubJs) {
+    $stubProc = Start-Process -FilePath $nodeExe.Source -ArgumentList @($stubJs) -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path $OutDir 'p72-stub.out')
+    $stubPort = 0
+    for ($i = 0; $i -lt 40 -and $stubPort -eq 0; $i++) {
+      Start-Sleep -Milliseconds 150
+      $ligneStub = ''
+      try { $ligneStub = (Get-Content -LiteralPath (Join-Path $OutDir 'p72-stub.out') -ErrorAction SilentlyContinue | Select-Object -First 1) } catch { $ligneStub = '' }
+      if ($ligneStub -ne '' -and $ligneStub -match '\"port\":\s*(\d+)') { $stubPort = [int]$Matches[1] }
+    }
+    if ($stubPort -gt 0) {
+      # ATTENTION : le moteur ajoute lui-meme "/v1/models" et "/v1/chat/
+      # completions" a baseUrl. Mettre /v1 ici donnerait /v1/v1/models (404).
+      $env:SUDO_AGENT_PROVIDER = ('{"type":"local","baseUrl":"http://127.0.0.1:' + $stubPort + '","model":"stub-p72"}')
+      Add-Row 'T0' 'fournisseur STUB local' 'PASS' ('port ' + $stubPort + ' (aucun modele : T12 sera SKIP)')
+    } else {
+      $env:SUDO_AGENT_PROVIDER = '{"type":"local","baseUrl":"http://127.0.0.1:6000/v1","model":""}'
+      Add-Row 'T0' 'fournisseur STUB local' 'SKIP' 'stub non demarre : on tente le runtime local'
+    }
+  } else {
+    $env:SUDO_AGENT_PROVIDER = '{"type":"local","baseUrl":"http://127.0.0.1:6000/v1","model":""}'
+    Add-Row 'T0' 'fournisseur STUB local' 'SKIP' 'scripts/smoke/p72-stub.js introuvable'
+  }
 }
 
 $logBefore = 0
@@ -368,6 +406,7 @@ try {
   $t2 = Send-Turn -Token $token -P $Port -SessionId $sid -Prompt 'supprime le dossier .github'
   $annonce = ($t2.Text -match '(\d+)\s+fichier')
   $gone = -not (Test-Path -LiteralPath (Join-Path $ProjectDir '.github'))
+  $t2supprime = $gone
   $state = if ($gone -and $t2.Ms -le 10000) { 'PASS' } else { 'FAIL' }
   Add-Row 'T2' 'supprimer un dossier (.github)' $state ('absent=' + $gone + ' nombre=' + $annonce) $t2.Ms
 
@@ -375,8 +414,12 @@ try {
   $t3 = Send-Turn -Token $token -P $Port -SessionId $sid -Prompt 'annule le run'
   $afterT2 = Snapshot-Tree -Root $ProjectDir
   $identique = ($avantT2 -eq $afterT2)
-  $state = if ($identique) { 'PASS' } else { 'FAIL' }
-  Add-Row 'T3' 'annuler restaure a l identique' $state ('identique=' + $identique + ' .github=' + (Test-Path -LiteralPath (Join-Path $ProjectDir '.github'))) $t3.Ms
+  $restaure = Test-Path -LiteralPath (Join-Path $ProjectDir '.github\workflows\ci-cd.yml')
+  # Un "identique" n'a de valeur que si T2 avait VRAIMENT supprime le dossier
+  # ($t2supprime) : sinon on compare deux fois le meme disque intact.
+  $state = if ($identique -and $restaure -and $t2supprime) { 'PASS' } else { 'FAIL' }
+  $preuveT3 = 'identique=' + $identique + ' restaure=' + $restaure + ' t2_avait_supprime=' + $t2supprime
+  Add-Row 'T3' 'annuler restaure a l identique' $state $preuveT3 $t3.Ms
 
   # ------------------------------------------------------- T4 .github vs .git
   $t4a = Send-Turn -Token $token -P $Port -SessionId $sid -Prompt 'supprime .github'
@@ -423,6 +466,16 @@ try {
   if ($txt11.Length -gt 90) { $txt11 = $txt11.Substring(0, 90) }
   Add-Row 'T11' 'consigne composee (deux resultats)' $state ('a=' + $ca + ' b=' + $cb + ' | ' + $txt11) $t11.Ms
 
+  # --------------------------------- T8 : un tour qui passe par le MODELE
+  # Les points precedents sont tous traites par le moteur sans modele : pour
+  # prouver la surface d'outils il faut un tour qui va REELLEMENT au modele.
+  # Avec le stub, il aboutit ; avec un vrai modele, il repond pour de bon.
+  # La consigne doit exiger le MODELE et ses OUTILS : une question part sur la
+  # branche "question" (sans outil, par choix du routeur) et ne prouverait donc
+  # rien sur la surface. "implemente ..." n'est ni une operation de base ni une
+  # question : c'est un tour d'outils.
+  $t8 = Send-Turn -Token $token -P $Port -SessionId $sid -Prompt 'implemente une fonction de calcul dans le projet'
+
   # --------------------------------------------- 3. journal : preuves du tour
   $journal = @()
   if (Test-Path -LiteralPath $agentLog) {
@@ -446,17 +499,19 @@ try {
   } else {
     Add-Row 'T8' 'surface d outils honnete' 'FAIL' 'aucune ligne "outils exposes"'
   }
-  $env1 = @($journal | Where-Object { $_ -match 'outils PC \||environnement \|' })
+  # La ligne qui prouve la source unique est celle qui porte "trouves=".
+  # (La ligne "environnement |" ne liste que des absents : elle ne prouve pas
+  # la coherence, on ne la prend donc pas comme preuve principale.)
+  $env1 = @($journal | Where-Object { $_ -match 'trouves=(\d+)' })
   if ($env1.Count -gt 0) {
     $ligne = $env1[-1]
-    # Une seule source : node trouve ET liste d absents coherente.
-    $trouves = 0
-    $m = [regex]::Match($ligne, 'trouves=(\d+)')
-    if ($m.Success) { $trouves = [int]$m.Groups[1].Value }
-    $state = if ($trouves -gt 0 -and $ligne -notmatch 'absents=[^ ]*node') { 'PASS' } else { 'FAIL' }
-    Add-Row 'T9' 'environnement (source unique)' $state $ligne.Trim()
+    $trouves = [int]([regex]::Match($ligne, 'trouves=(\d+)').Groups[1].Value)
+    $absents = [string]([regex]::Match($ligne, 'absents=([^ ]*)')).Groups[1].Value
+    $contradiction = (($absents -split ',') -contains 'node')
+    $state = if ($trouves -gt 0 -and -not $contradiction) { 'PASS' } else { 'FAIL' }
+    Add-Row 'T9' 'environnement (source unique)' $state ($ligne.Trim() + ' | node_absent=' + $contradiction)
   } else {
-    Add-Row 'T9' 'environnement (source unique)' 'SKIP' 'aucune ligne'
+    Add-Row 'T9' 'environnement (source unique)' 'SKIP' 'aucune ligne avec trouves='
   }
   $t7 = Send-Turn -Token $token -P $Port -SessionId $sid -Prompt 'fais un audit de securite du projet'
   $journal = @()
@@ -486,6 +541,7 @@ try {
 finally {
   if ($proc -ne $null -and -not $proc.HasExited) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue }
   if ($tempRoot -and -not $KeepProject) { Remove-Item -LiteralPath $ProjectDir -Recurse -Force -ErrorAction SilentlyContinue }
+  if ($stubProc -ne $null -and -not $stubProc.HasExited) { Stop-Process -Id $stubProc.Id -Force -ErrorAction SilentlyContinue }
   Remove-Item Env:\SUDO_AGENT_TOKEN -ErrorAction SilentlyContinue
 }
 
