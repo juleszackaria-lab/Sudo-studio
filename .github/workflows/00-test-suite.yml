@@ -151,10 +151,10 @@ jobs:
           fi
           echo "OK : aucune variable de chemin rapide posee par ce job." 
 
+      # Aucun bloc "env:" ici, volontairement : le job ne pose ni
+      # SUDO_P70_FASTPATH ni profil de capacite.
       - name: Acceptation T1..T12 (AgentServer.js, env vierge, fournisseur STUB)
         run: node backend/tests/test-p72-product-acceptance.js
-        env:
-          # Volontairement rien : ni SUDO_P70_FASTPATH, ni profil force.
 
       - name: Publier le journal de l agent (preuve)
         if: always()
