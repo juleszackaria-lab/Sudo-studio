@@ -61,9 +61,20 @@ function approvalText(plan_) {
   return 'Je vais supprimer le fichier "' + plan_.rel + '" (' + plan_.bytes + ' octets).';
 }
 
-/** Point de retour cible : copie exacte + manifeste. */
+/**
+ * P72-C2 : racine de la corbeille restaurable.
+ * Sur le poste produit, home = %LOCALAPPDATA%\SudoStudio, donc la corbeille est
+ * %LOCALAPPDATA%\SudoStudio\agent\trash. SUDO_AGENT_TRASH force un autre chemin.
+ */
+function trashRoot(home) {
+  const forced = process.env.SUDO_AGENT_TRASH;
+  if (forced) return String(forced);
+  return path.join(String(home || '.'), 'agent', 'trash');
+}
+
+/** Point de retour cible : copie exacte + manifeste, dans la corbeille. */
 function checkpointTarget(home, sessionId, plan_) {
-  const dir = path.join(home, 'p70-checkpoints', String(sessionId || 'session'), nowId());
+  const dir = path.join(trashRoot(home), String(sessionId || 'session'), nowId());
   fs.mkdirSync(dir, { recursive: true });
   const dest = path.join(dir, 'payload');
   fs.cpSync(plan_.abs, dest, { recursive: true });
@@ -93,6 +104,24 @@ function restore(checkpointDir) {
 function remove(abs, rel, opts) {
   opts = opts || {};
   const cls = opts.cls || 'project';
+  // P72-C2 : protections EXPLICITES, distinctes de la liste des segments
+  // (.git, node_modules). Une RACINE ne se supprime jamais, meme demandee.
+  {
+    const absRes = path.resolve(String(abs));
+    const driveRoot = path.parse(absRes).root;
+    if (absRes === driveRoot) {
+      return { ok: false, code: 'protected', status: 'ECHEC',
+        text: 'Refus : la racine d un lecteur ne se supprime pas.' };
+    }
+    if (opts.root && path.resolve(String(opts.root)) === absRes) {
+      return { ok: false, code: 'protected', status: 'ECHEC',
+        text: 'Refus : la racine du projet ne se supprime pas. Precisez un fichier ou un dossier.' };
+    }
+    if (opts.home && path.resolve(String(opts.home)) === absRes) {
+      return { ok: false, code: 'protected', status: 'ECHEC',
+        text: 'Refus : le dossier de donnees de l agent ne se supprime pas.' };
+    }
+  }
   if (cls === 'outside') {
     return { ok: false, code: 'outside', status: 'ECHEC',
       text: 'Refus : "' + rel + '" est hors du projet. Aucune suppression hors projet.' };
@@ -160,4 +189,4 @@ function verifyFacts(root, facts) {
   return out;
 }
 
-module.exports = { plan, approvalText, checkpointTarget, restore, remove, countTree, verifyFacts, nowId };
+module.exports = { plan, approvalText, checkpointTarget, restore, remove, countTree, verifyFacts, nowId, trashRoot };

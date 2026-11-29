@@ -187,7 +187,10 @@ class AgentServer {
       // boucles correctives, message avale). Un moteur nu garde le defaut
       // historique (SUDO_P70_FASTPATH!=1) pour les suites existantes ; ici la
       // valeur du produit est explicite et journalisee.
-      if (env.SUDO_P70_FASTPATH === undefined) env.SUDO_P70_FASTPATH = '1';
+      // P72-1 : le produit ne pose PLUS de variable. Le chemin rapide est actif
+      // par defaut dans le moteur ; SUDO_P70_FASTPATH=0 (pose par l'utilisateur)
+      // est le seul interrupteur. Poser la variable ici rendait la preuve
+      // "installe" impossible a distinguer d'un reglage de l'utilisateur.
       env.SUDO_P70_FASTPATH_SOURCE = (process.env.SUDO_P70_FASTPATH === undefined) ? 'produit' : 'env';
       const spawnOpts = { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env };
       this._lastSpawn = { cmd: target.cmd, args: target.args.slice(), windowsHide: true };

@@ -77,7 +77,8 @@ function makeInstall(withManifest) {
       /# chemin rapide: actif/.test(txt), txt.split('\n').filter((l) => l.indexOf('# chemin rapide:') === 0)[0] || '');
   }
 
-  // ---- B3 (controle negatif) : sans la variable, la ligne dit inactif
+  // ---- B3 : SANS AUCUNE VARIABLE, la ligne dit actif (source=produit).
+  // C'est la preuve exigee en P72-1 : le produit n'a besoin de rien poser.
   {
     delete process.env.SUDO_P70_FASTPATH;
     delete process.env.SUDO_P70_FASTPATH_SOURCE;
@@ -86,8 +87,20 @@ function makeInstall(withManifest) {
     const log2 = journal.createLogger({ logsDir: log2Dir, component: 'agent' });
     log2.sessionHeader(info);
     const txt2 = fs.readFileSync(path.join(log2Dir, 'agent.log'), 'utf8');
-    check('B3 CONTROLE NEGATIF : sans SUDO_P70_FASTPATH=1 la ligne dit inactif',
-      /# chemin rapide: inactif/.test(txt2), txt2.split('\n').filter((l) => l.indexOf('# chemin rapide:') === 0)[0] || '');
+    const ligne2 = txt2.split('\n').filter((l) => l.indexOf('# chemin rapide:') === 0)[0] || '';
+    check('B3 sans aucune variable : "chemin rapide: actif [source=produit]"',
+      /# chemin rapide: actif \[source=produit\]/.test(txt2), ligne2);
+    // CONTROLE NEGATIF : SUDO_P70_FASTPATH=0 coupe vraiment.
+    process.env.SUDO_P70_FASTPATH = '0';
+    const info0 = journal.gatherSessionInfo({ build: 'sudo-agent/1.0.0', port: 1234, root: inst });
+    const log0Dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p72-logs0-'));
+    const log0 = journal.createLogger({ logsDir: log0Dir, component: 'agent' });
+    log0.sessionHeader(info0);
+    const txt0 = fs.readFileSync(path.join(log0Dir, 'agent.log'), 'utf8');
+    const ligne0 = txt0.split('\n').filter((l) => l.indexOf('# chemin rapide:') === 0)[0] || '';
+    check('B3- CONTROLE NEGATIF : SUDO_P70_FASTPATH=0 donne "inactif"',
+      /# chemin rapide: inactif/.test(txt0) && /source=env/.test(txt0), ligne0);
+    delete process.env.SUDO_P70_FASTPATH;
   }
 
   // ---- B2 (controle negatif) : sans manifeste -> inconnu, jamais invente
@@ -123,8 +136,12 @@ function makeInstall(withManifest) {
     srv.spawnFn = (cmd, args, opts) => { captured = opts.env; throw new Error('stop-here'); };
     delete process.env.SUDO_P70_FASTPATH;
     try { await srv.start(); } catch (_) { /* attendu */ }
-    check('B4 le produit pose SUDO_P70_FASTPATH=1 en lançant l agent',
-      !!captured && captured.SUDO_P70_FASTPATH === '1', captured ? String(captured.SUDO_P70_FASTPATH) : 'env non capture');
+    // P72-1 : le produit ne pose PLUS la variable. Le chemin rapide est actif
+    // par defaut dans le moteur : l absence de variable EST la preuve. On
+    // verifie donc que rien n est pose (ni par l extension, ni par start.bat).
+    check('B4 le produit ne pose AUCUNE variable de chemin rapide',
+      !!captured && captured.SUDO_P70_FASTPATH === undefined,
+      captured ? String(captured.SUDO_P70_FASTPATH) : 'env non capture');
     check('B4 la source est journalisable (produit)', !!captured && captured.SUDO_P70_FASTPATH_SOURCE === 'produit',
       captured ? String(captured.SUDO_P70_FASTPATH_SOURCE) : '');
 

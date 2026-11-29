@@ -99,8 +99,12 @@ function extractTarget(text, verbToken) {
   if (pathy && pathy[1] && pathy[1].trim() !== '/') {
     return { target: pathy[1].replace(/[.,;:]+$/, ''), how: 'chemin' };
   }
+  // 2bis. P72-T10 : "cree X contenu: ..." -> le CONTENU n'est pas une cible.
+  const cut = raw
+    .replace(/[,;]?\s*\b(?:contenu|content|contenant|containing|texte|text)\b\s*[:=]?\s+[\s\S]*$/i, '')
+    .replace(/\s+(?:avec|with)\s*[:=]\s*[\s\S]*$/i, '');
   // 3. sinon : le dernier mot porteur de sens apres le verbe
-  const words = splitWords(raw);
+  const words = splitWords(cut);
   const at = words.findIndex((w) => matchesVerb(w, verbToken));
   const after = at >= 0 ? words.slice(at + 1) : words;
   const candidates = after.filter((w) => w.length >= 2 && !STOP.has(w) && !/^\d+$/.test(w));

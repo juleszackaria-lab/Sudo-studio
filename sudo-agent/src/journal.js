@@ -167,8 +167,15 @@ function gatherSessionInfo(opts) {
   try { info.buildId = readBuildManifest(opts.root || null); } catch (_) {
     info.buildId = { found: false, sudo_studio_commit: 'inconnu', agent: 'inconnu', backend: 'inconnu', runtime: 'inconnu' };
   }
-  try { info.fastpath = String(process.env.SUDO_P70_FASTPATH || '0'); } catch (_) { info.fastpath = '?'; }
-  try { info.fastpathSource = String(process.env.SUDO_P70_FASTPATH_SOURCE || (process.env.SUDO_P70_FASTPATH ? 'env' : 'defaut')); } catch (_) { info.fastpathSource = '?'; }
+  // P72-1 : le chemin rapide est ACTIF PAR DEFAUT dans le produit.
+  // SUDO_P70_FASTPATH=0 est le SEUL moyen de le couper ; toute autre valeur
+  // (absente, vide, 1) laisse le produit actif.
+  try {
+    const brut = process.env.SUDO_P70_FASTPATH;
+    info.fastpathCoupe = String(brut) === '0';
+    info.fastpath = (brut === undefined || brut === '') ? 'defaut' : String(brut);
+    info.fastpathSource = (brut === undefined || brut === '') ? 'produit' : 'env';
+  } catch (_) { info.fastpath = '?'; info.fastpathSource = '?'; info.fastpathCoupe = false; }
   try { info.build = String(opts.build || 'unknown'); } catch (_) { info.build = 'unknown'; }
   try { info.node = process.version; } catch (_) { info.node = '?'; }
   try { info.os = os.platform() + ' ' + os.release() + ' ' + os.arch(); } catch (_) { info.os = '?'; }
@@ -279,8 +286,11 @@ class AgentLogger {
       '# commit: agent=' + flatField(bid.agent) + ' backend=' + flatField(bid.backend) +
         ' runtime=' + flatField(bid.runtime) + ' | source=' + flatField(bid.sudo_studio_commit) +
         ' | manifest=' + flatField(bid.found ? bid.path : 'absent'),
-      '# chemin rapide: ' + flatField(facts.fastpath === '1' ? 'actif' : 'inactif') +
-        ' (SUDO_P70_FASTPATH=' + flatField(facts.fastpath) + ', source=' + flatField(facts.fastpathSource) + ')',
+      // P72-1 : en-tete lisible tel quel dans agent.log d'un paquet installe :
+      //   "# chemin rapide: actif (source=produit)"
+      '# chemin rapide: ' + flatField(facts.fastpathCoupe ? 'inactif' : 'actif') +
+        ' [source=' + flatField(facts.fastpathSource) + ']' +
+        (facts.fastpathCoupe ? ' [SUDO_P70_FASTPATH=0]' : ''),
     ].join('\n');
     if (!this.fileOk) {
       try { process.stderr.write(banner + '\n'); } catch (_) {}

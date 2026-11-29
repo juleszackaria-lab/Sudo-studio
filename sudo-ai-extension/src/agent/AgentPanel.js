@@ -802,14 +802,17 @@ function renderDone(d) {
   n.className = "node " + cls;
   n.setAttribute("aria-hidden", "true");
   var h = document.createElement("h4");
-  h.textContent = d.status + (d.mode ? " (" + d.mode + ")" : "");
+  // P72-D19 : jamais de code interne a l ecran. Le moteur joint la phrase
+  // francaise (statusText/reasonText) ; on ne retombe sur le code brut que si
+  // le serveur est ancien (et on le signale entre parentheses).
+  h.textContent = (d.statusText || d.status || "") + (d.mode ? " (" + d.mode + ")" : "");
   hd.appendChild(n);
   hd.appendChild(h);
   box.appendChild(hd);
   if (d.reason) {
     var r = document.createElement("div");
     r.className = "reason";
-    r.textContent = d.reason;
+    r.textContent = d.reasonText || d.reason;
     box.appendChild(r);
   }
   // P65-A1: tour sans reponse utilisable -> le moteur l'a declare ECHEC et

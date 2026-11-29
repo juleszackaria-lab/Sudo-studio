@@ -102,6 +102,15 @@ function resolve(root, raw, opts) {
   if (path.isAbsolute(want) && classify(want, root) === 'outside') {
     return { ok: false, reason: 'outside', target: want };
   }
+  // P72-C2 : une cible RELATIVE qui sort du projet ("../x", "a/../../x") est
+  // refusee AVANT toute recherche sur le disque.
+  if (!path.isAbsolute(want)) {
+    const essai = path.resolve(root, want);
+    const relEssai = toPosix(path.relative(path.resolve(root), essai));
+    if (relEssai === '..' || relEssai.indexOf('../') === 0) {
+      return { ok: false, reason: 'outside', target: want };
+    }
+  }
   const entries = opts.entries || walk(root, { includeProtected: true });
   const wantLower = want.toLowerCase();
   const abs0 = path.isAbsolute(want) ? want : path.join(root, want);
@@ -110,28 +119,28 @@ function resolve(root, raw, opts) {
   const exactAbs = findByCase(abs0);
   if (exactAbs) {
     const rel = toPosix(path.relative(root, exactAbs));
-    return finish(rel, exactAbs);
+    return finish(rel, exactAbs, root);
   }
   // 2. meme chemin relatif, casse differente
   const same = entries.filter((e) => e.rel.toLowerCase() === wantLower);
-  if (same.length === 1) return finish(same[0].rel, path.join(root, same[0].rel));
+  if (same.length === 1) return finish(same[0].rel, path.join(root, same[0].rel), root);
   if (same.length > 1) return { ok: false, reason: 'ambiguous', candidates: same.map((e) => e.rel).slice(0, 12) };
 
   // 3. meme nom de base, unique
   const base = wantLower.split('/').pop();
   const byBase = entries.filter((e) => e.rel.split('/').pop().toLowerCase() === base);
-  if (byBase.length === 1) return finish(byBase[0].rel, path.join(root, byBase[0].rel));
+  if (byBase.length === 1) return finish(byBase[0].rel, path.join(root, byBase[0].rel), root);
   if (byBase.length > 1) {
     // indice de dossier fourni ?
     const dirHint = wantLower.indexOf('/') >= 0 ? wantLower.slice(0, wantLower.lastIndexOf('/')) : '';
     const hinted = dirHint ? byBase.filter((e) => e.rel.toLowerCase().indexOf(dirHint + '/') >= 0) : [];
-    if (hinted.length === 1) return finish(hinted[0].rel, path.join(root, hinted[0].rel));
+    if (hinted.length === 1) return finish(hinted[0].rel, path.join(root, hinted[0].rel), root);
     return { ok: false, reason: 'ambiguous', candidates: (hinted.length ? hinted : byBase).map((e) => e.rel).slice(0, 12) };
   }
 
   // 4. suffixe de chemin unique ("workflows/ci-cd.yml")
   const bySuffix = entries.filter((e) => e.rel.toLowerCase().endsWith('/' + wantLower));
-  if (bySuffix.length === 1) return finish(bySuffix[0].rel, path.join(root, bySuffix[0].rel));
+  if (bySuffix.length === 1) return finish(bySuffix[0].rel, path.join(root, bySuffix[0].rel), root);
   if (bySuffix.length > 1) return { ok: false, reason: 'ambiguous', candidates: bySuffix.map((e) => e.rel).slice(0, 12) };
 
   // 5. absent : suggestions triees par distance, JAMAIS choisies a la place
@@ -143,10 +152,13 @@ function resolve(root, raw, opts) {
   return { ok: false, reason: 'absent', target: want, suggestions: scored.map((x) => x.rel) };
 }
 
-function finish(rel, abs) {
+function finish(rel, abs, root) {
   let dir = false;
   try { dir = fs.statSync(abs).isDirectory(); } catch (_) { dir = false; }
-  return { ok: true, rel, abs, dir, cls: classify(rel) };
+  // P72-C2 : la classification se fait sur le chemin ABSOLU, avec la racine du
+  // projet. Avant, on classait le chemin RELATIF sans racine : "../ailleurs.txt"
+  // etait vu "project" et supprime HORS du projet. Test: test-p72-safety.js S5.
+  return { ok: true, rel, abs, dir, cls: classify(abs, root) };
 }
 
 /** Trouve le nom REELLEMENT sur le disque (casse exacte) pour un absolu. */

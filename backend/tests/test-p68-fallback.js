@@ -23,6 +23,13 @@
  */
 'use strict';
 
+// P72-1 : le chemin rapide est ACTIF PAR DEFAUT dans le produit. Ce banc teste
+// la BOUCLE MODELE (outils, orchestration, robustesse, delegation) : il coupe
+// donc le chemin rapide explicitement, exactement comme un utilisateur qui pose
+// SUDO_P70_FASTPATH=0. L'activation par defaut, elle, est prouvee par
+// backend/tests/test-p72-product-acceptance.js (env vierge) et test-p72-build-id.js.
+process.env.SUDO_P70_FASTPATH = '0';
+
 const fs = require('fs');
 const os = require('os');
 const path = require('path');

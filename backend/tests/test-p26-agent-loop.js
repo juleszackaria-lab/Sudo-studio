@@ -539,10 +539,14 @@ t('E1', 'small profile: 13 terse tools for 1.5B', async () => {
     await ssePost(port, token, '/sessions/' + sid + '/messages', { prompt: 'hi' }, () => {});
     const tools = mock.chats[0].tools || [];
     const names = tools.map((x) => x.function.name);
-    // P54: +skill (load a skill body on demand: the context only carries the
-    // descriptions, so a small model must still be able to fetch the body).
-    assert(names.length === 13, 'thirteen tools, got ' + names.length);
-    assert(names.indexOf('skill') !== -1, 'skill available to small models');
+    // P54 ajoutait +skill pour tous les modeles. P72-C13 (regle utilisateur :
+    // "skill expose SEULEMENT s'il est actif") a change cette surface : sans
+    // skill actif, l'outil n'est plus envoye (il menait a not_found). Le
+    // controle positif (skill actif -> skill expose) est dans
+    // backend/tests/test-p72-surface.js.
+    assert(names.length === 12, 'twelve tools, got ' + names.length);
+    assert(names.indexOf('skill') === -1, 'skill NOT sent when no skill is active');
+    assert(names.indexOf('skill_load') === -1, 'skill_load NOT sent either');
     assert(names.indexOf('patch') === -1 && names.indexOf('glob') === -1, 'no patch/glob');
     assert(names.indexOf('todo') === -1 && names.indexOf('reply') !== -1 && names.indexOf('done') !== -1, 'P52: no todo, exits kept');
     assert(names.indexOf('append') !== -1 && names.indexOf('mkdir') !== -1, 'P52: append+mkdir');

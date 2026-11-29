@@ -37,4 +37,12 @@ function line(t) {
     t.tools_ms + 'ms checkpoint=' + t.checkpoint_ms + 'ms git=' + t.git_ms + 'ms';
 }
 
-module.exports = { start, line };
+/** P72 : la ligne exigee pour un tour du chemin rapide (aucun modele). */
+function fastLine(intention, modelCalls, t) {
+  const n = Number(modelCalls) || 0;
+  const head = 'chemin rapide | intention=' + String(intention || 'inconnue') + ' | appelsModele=' + n;
+  if (!t) return head;
+  return head + ' | total=' + t.total_ms + 'ms';
+}
+
+module.exports = { start, line, fastLine };

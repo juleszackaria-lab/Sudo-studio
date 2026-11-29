@@ -458,8 +458,11 @@ async function runTurn(opts) {
   // (SUDO_P70_FASTPATH=1 dans les scripts de demarrage) et par ses tests. Un
   // moteur nu garde le comportement historique : indispensable pour que les
   // suites P52/P61/P63 continuent de tester la boucle modele telle quelle.
-  const p70On = String(process.env.SUDO_P70_FASTPATH || '0') === '1';
-  if (!p70On) jr('info', 'p70 chemin rapide desactive (SUDO_P70_FASTPATH!=1)');
+  // P72-1 : ACTIF PAR DEFAUT. Le produit ne pose plus aucune variable :
+  // SUDO_P70_FASTPATH=0 est le seul interrupteur (coupe), toute autre valeur
+  // laisse le chemin rapide actif.
+  const p70On = String(process.env.SUDO_P70_FASTPATH === '0' ? '0' : '1') === '1';
+  if (!p70On) jr('info', 'p70 chemin rapide desactive (SUDO_P70_FASTPATH=0)');
   try {
     if (!p70On) throw { p70off: true };
     const p70fast = require('./p70/fast');
@@ -474,6 +477,16 @@ async function runTurn(opts) {
         engineApproval: hasWaiter,
       });
 
+      // P72 : l intention reconnue, telle qu elle sera ecrite au journal.
+      const intention70 = (() => {
+        try {
+          const pi = require('./p70/intent').parse(prompt);
+          if (!pi) return 'inconnue';
+          if (pi.kind === 'composed') return 'composee';
+          return pi.op || pi.kind || 'inconnue';
+        } catch (_) { return 'inconnue'; }
+      })();
+
       // Un tour du chemin rapide laisse la meme trace qu'un autre tour.
       const finish70 = (status70, text70, code70, calls70, extra70) => {
         extra70 = extra70 || {};
@@ -482,6 +495,8 @@ async function runTurn(opts) {
           try { log.info('p70 tour sans modele', { session: sessionId, statut: status70,
             modelCalls: 0, t: t70 }, corr); } catch (_) {}
           try { log.info(p70timing.line(t70), { session: sessionId }, corr); } catch (_) {}
+          // P72 : la ligne qui PROUVE le chemin rapide (intention + 0 appel modele).
+          try { log.info(p70timing.fastLine(extra70.intention || intention70, 0, t70), { session: sessionId }, corr); } catch (_) {}
           try { log.info('outils du tour', { session: sessionId,
             noms: (calls70 || []).map((c) => c.tool + '/' + c.code) }, corr); } catch (_) {}
         }
@@ -676,7 +691,11 @@ async function runTurn(opts) {
   // P68-C10: l'audit de securite est une LECTURE. L'agent l'execute lui-meme et
   // repond SANS modele; le petit modele n'a plus a produire de JSON pour une
   // intention de diagnostic.
-  if (useTools && _root && smallpath.isAuditIntent(turnPrompt)) {
+  // P72-T7 : l audit deterministe ne doit PAS court-circuiter une demande de
+  // CORRECTION ("corrige les failles trouvees") : ce tour-la doit partir au
+  // modele avec le protocole de correction (P59 C9/C10/C11). Le savoir-vivre
+  // est ici, pas dans une liste de mots cote test.
+  if (useTools && _root && smallpath.isAuditIntent(turnPrompt) && !routerMod.wantsFix(turnPrompt)) {
     try {
       const bizMod = require('./biz');
       const r = bizMod.secaudit(_root);
@@ -692,7 +711,11 @@ async function runTurn(opts) {
         : 'Audit de securite : score ' + score + '/100, ' + secrets + ' secret(s), ' + adv +
           ' dependance(s) vulnerable(s).\n' + liste +
           '\nAucune correction automatique appliquee : chaque constat demande une decision.';
-      journal('info', 'audit deterministe (sans modele)', {
+      // P72-T7 : dans runTurn il n'y a pas de `journal` (il vit dans toolsTurn) :
+      // c'etait `jr`. L'appel leve une ReferenceError, avalee par le catch :
+      // l'audit deterministe ne s'executait donc JAMAIS et repartait sur le
+      // modele (3 appels constates). Corrige ici.
+      jr('info', 'audit deterministe (sans modele)', {
         session: sessionId, score: score, secrets: secrets, advisories: adv, ms: r.ms || 0 });
       try { onEvent({ type: 'turn.start', turnId: corr, model }); } catch (_) {}
       try { onEvent({ type: 'message.start', role: 'assistant' }); } catch (_) {}
@@ -1406,15 +1429,29 @@ async function toolsTurn(base, session, toolsCtx) {
       const split = plan.splitStaleByAge(store, sessionId, stale, abandonMs);
       if (split.auto.length) journal('info', 'todos auto-abandonnes', { count: split.auto.length });
       if (split.fresh.length) {
+        // P72-D : la question Reprendre/Abandonner est CONSERVEE (P52 P5/P8 :
+        // une tache inachevee doit etre proposee, pas detruite en silence). Ce
+        // que P72 exige, c'est que le texte affiche soit francais : le code
+        // "await_choice" reste dans le journal et dans le JSON, jamais a
+        // l ecran (D19 : msgFr + panneau).
         plan.setPendingChoice(store, sessionId, split.fresh.map((t) => t.id), base.prompt);
         const choiceEntry = { aborted: false, destroy: null, killFns: [], corr, startedAt: Date.now() };
         runs.set(sessionId, choiceEntry);
         try { onEvent({ type: 'turn.start', turnId, model }); } catch (_) {}
+        // P72-D / L3 : cette branche rendait la main SANS laisser la trace
+        // d'un tour ("pas de turn start" dans l'installe). Le journal doit
+        // montrer le tour, la raison et ce qui est attendu.
+        journal('info', 'turn start', { session: sessionId, model: model, tools: true,
+          mode: modes.getMode(session), choixEnAttente: split.fresh.length });
         const choiceText = plan.choiceMessage(split.fresh, base.prompt);
         store.append(sessionId, { role: 'assistant', content: choiceText });
         try { onEvent({ type: 'message.done', text: choiceText, aborted: false }); } catch (_) {}
         const messageCount = (store.get(sessionId) || { messages: [] }).messages.length;
-        try { onEvent({ type: 'turn.done', turnId, messageCount, model, aborted: false, status: 'PARTIEL', reason: 'await_choice', filesModified: [], stopReason: 'await_choice', declaredDone: true, toolCalls: 0, unresolvedErrors: [] }); } catch (_) {}
+        // P72-D19 : l evenement porte la phrase francaise AVEC le code.
+        // P72-D19 : les phrases viennent de la SEULE table (msgFr), pas d'une
+        // copie en dur qui divergeait (apostrophe, accents).
+        const frMsg = require('./msgFr');
+        try { onEvent({ type: 'turn.done', turnId, messageCount, model, aborted: false, status: 'PARTIEL', reason: 'await_choice', statusText: frMsg.fr('PARTIEL'), reasonText: frMsg.fr('await_choice'), filesModified: [], stopReason: 'await_choice', declaredDone: true, toolCalls: 0, unresolvedErrors: [] }); } catch (_) {}
         journal('info', 'choix demande', { stale: split.fresh.length });
         if (runs.get(sessionId) === choiceEntry) runs.delete(sessionId);
         return { status: 'done', model, messageCount, runStatus: 'PARTIEL' };
@@ -1769,15 +1806,89 @@ async function toolsTurn(base, session, toolsCtx) {
       journal('info', 'outils restreints (agent)', { tools: filtered.length });
     }
   }
+  // ---- P72-C13 : skill/mcp exposes SEULEMENT s il y en a d actifs ----------
+  // (L2 : "0 MCP, 0 skill actif" a l ecran et le modele appelait skill ->
+  // not_found, parce que la liste etait inconditionnelle.)
+  let activeSkills = 0;
+  try { activeSkills = (skillsText && skillsText.trim()) ? 1 : 0; } catch (_) { activeSkills = 0; }
+  const reasons = {}; // P72-A : nom d outil -> raison (profil / routeur / garde)
+  for (const x of schemas) { if (x && x.function) reasons[x.function.name] = 'profil'; }
+  if (!activeSkills) {
+    const before = schemas.length;
+    for (let i = schemas.length - 1; i >= 0; i--) {
+      const n = schemas[i] && schemas[i].function && schemas[i].function.name;
+      if (n === 'skill' || n === 'skill_load') { reasons[n] = 'aucun skill actif'; schemas.splice(i, 1); }
+    }
+    if (schemas.length !== before) journal('info', 'outils retires (aucun skill actif)', { de: before, a: schemas.length });
+  }
+  {
+    let mcpCount = 0;
+    for (const x of schemas) {
+      const n = x && x.function && x.function.name;
+      if (n && n.indexOf('mcp__') === 0) mcpCount += 1;
+    }
+    if (!mcpCount) {
+      const before = schemas.length;
+      for (let i = schemas.length - 1; i >= 0; i--) {
+        const n = schemas[i] && schemas[i].function && schemas[i].function.name;
+        if (n === 'mcp_call') { reasons[n] = 'aucun MCP configure'; schemas.splice(i, 1); }
+      }
+      if (schemas.length !== before) journal('info', 'outils retires (aucun MCP configure)', { de: before, a: schemas.length });
+    }
+  }
   // P65-B: nombre d'outils exposes plafonne par le profil de capacite.
   let activeSchemas = schemas;
   if (cap) {
     const lim = (cap && cap.source !== 'inconnu') ? capabilities.limitTools(activeSchemas, cap) : activeSchemas;
     if (lim.length !== activeSchemas.length) {
       journal('info', 'outils plafonnes par le profil', { profil: cap.id, de: activeSchemas.length, a: lim.length });
-      activeSchemas = lim;
+      // P72-C14 : le plafond ne retire JAMAIS un outil que le routeur vient de
+      // choisir. Regle exacte :
+      //   1. reply/done et TOUS les outils routes sont conserves ;
+      //   2. le reste de la surface complete jusqu'au plafond, dans l'ordre
+      //      d'origine (le modele voit toujours la meme liste) ;
+      //   3. si les outils routes depassent a eux seuls le plafond, le plafond
+      //      cede et le journal le dit (aucune disparition silencieuse).
+      const routed = (Array.isArray(base.allowedTools) && base.allowedTools.length)
+        ? base.allowedTools
+        : ((route && Array.isArray(route.tools)) ? route.tools : []);
+      const nameOf = (x) => String((x && x.function && x.function.name) || '');
+      const maxN = Number(cap.profile && cap.profile.toolsMax) || 0;
+      const must = new Set(['reply', 'done'].concat(routed));
+      const gardes = activeSchemas.filter((x) => must.has(nameOf(x)));
+      const gardesNoms = new Set(gardes.map(nameOf));
+      const restored = gardes.map(nameOf).filter((n) => lim.map(nameOf).indexOf(n) === -1);
+      const out = gardes.slice();
+      if (maxN > 0) {
+        for (const x of activeSchemas) {
+          if (out.length >= maxN) break;
+          if (gardesNoms.has(nameOf(x))) continue;
+          out.push(x);
+          gardesNoms.add(nameOf(x));
+        }
+      } else {
+        for (const x of activeSchemas) if (!gardesNoms.has(nameOf(x))) { out.push(x); gardesNoms.add(nameOf(x)); }
+      }
+      const filtre = activeSchemas.filter((x) => out.indexOf(x) !== -1);
+      for (const x of activeSchemas) {
+        const n = nameOf(x);
+        if (filtre.indexOf(x) === -1) reasons[n] = 'retire par le plafond (hors outils routes)';
+      }
+      if (restored.length) journal('info', 'outils routes preserves malgre le plafond', { restored });
+      if (maxN > 0 && gardes.length > maxN) {
+        journal('warn', 'plafond depasse par les outils routes', { plafond: maxN, gardes: gardes.length });
+      }
+      activeSchemas = filtre;
     }
   }
+  // P72-A6 : la surface REELLE et la raison de chaque outil, a chaque tour.
+  try {
+    const names = activeSchemas.map((x) => x && x.function && x.function.name).filter(Boolean);
+    for (const n of names) {
+      if (!reasons[n]) reasons[n] = (cap && cap.id) ? ('profil ' + cap.id) : 'profil';
+    }
+    journal('info', 'outils exposes au modele', { count: names.length, noms: names.join(','), raisons: JSON.stringify(reasons) });
+  } catch (_) {}
   let schemaChars = JSON.stringify(activeSchemas).length;
 
   // P53-5: the engine speaks the conversation language (French by default).

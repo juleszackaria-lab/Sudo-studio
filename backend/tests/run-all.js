@@ -23,8 +23,18 @@ const path = require('path');
 const testsDir = __dirname;
 const repoRoot = path.join(testsDir, '..', '..');
 
+// P72-2 : une suite d'ACCEPTATION PRODUIT doit tourner dans un environnement
+// vierge (aucune variable SUDO_P70_FASTPATH) et avec le lanceur du produit
+// (AgentServer.js). Elle a son propre job CI et n'est donc pas rejouee ici :
+// la lancer ici la ferait dependre de l'environnement du compositeur.
+const EXCLUES = new Set(['test-p72-product-acceptance.js']);
 const suites = fs.readdirSync(testsDir)
     .filter((f) => /^test-p.*\.js$/.test(f))
+    .filter((f) => {
+        if (!EXCLUES.has(f)) return true;
+        console.log('SKIP ' + f + ' (acceptation produit : job CI dedie, environnement vierge)');
+        return false;
+    })
     .sort()
     .map((f) => ({ file: path.join(testsDir, f), cwd: testsDir }));
 

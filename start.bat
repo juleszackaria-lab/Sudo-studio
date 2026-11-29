@@ -218,8 +218,11 @@ for /f "tokens=5" %%a in ('netstat -aon ^| findstr ":6000 " ^| findstr "LISTENIN
 :: natif de llama.cpp ne peut plus emporter l'API (elle repond 503 et relance).
 :: SUDO_API_FRONT=0 restaure l'ancien mode mono-processus.
 if not defined SUDO_API_FRONT set "SUDO_API_FRONT=1"
-rem P70 : operations de base (supprimer, lire, creer, renommer) sans modele.
-if not defined SUDO_P70_FASTPATH set "SUDO_P70_FASTPATH=1"
+rem P72 : les operations de base (supprimer, lire, creer, renommer) passent
+rem par le chemin rapide SANS MODELE, et c'est le DEFAUT DU MOTEUR depuis P72.
+rem Poser une variable ici la rendrait indistinguable d'un reglage utilisateur
+rem (et la preuve "installe" ne vaudrait plus rien). Pour COUPER le chemin
+rem rapide : set SUDO_P70_FASTPATH=0.
 if "%SUDO_API_FRONT%"=="1" (
   start "SudoRuntime" /MIN "%APP%runtime.exe" --front
 ) else (

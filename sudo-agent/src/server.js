@@ -7,6 +7,7 @@ const http = require('http');
 const crypto = require('crypto');
 const path = require('path');
 const { createLogger, newCorr, corrFromReq, maskSecrets, gatherSessionInfo } = require('./journal');
+const msgFr = require('./msgFr');
 const { createStore } = require('./store');
 const { createRegistry } = require('./registry');
 const { normalizeConfig, probeProvider, waitForRuntime } = require('./providers');
@@ -232,6 +233,8 @@ function createApp(opts) {
         // Stream.
         res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache', Connection: 'keep-alive', 'X-Correlation-Id': corr });
         const emit = (type, obj) => {
+          // P72-D19 : chaque evenement porte aussi sa phrase francaise.
+          try { obj = msgFr.describeEvent(obj); } catch (_) {}
           try { res.write('event: ' + type + '\ndata: ' + JSON.stringify(obj) + '\n\n'); }
           catch (_) {}
         };

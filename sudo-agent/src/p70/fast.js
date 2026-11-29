@@ -251,7 +251,14 @@ function handleOne(step, input, t) {
     if (res.reason === 'no_target') {
       return report('EN_ATTENTE', 'Sur quoi ? Donnez un chemin dans le projet (je ne devine pas la cible).', { needsTarget: true });
     }
-    return report('ECHEC', 'Cible refusee : ' + res.reason + (res.target ? ' (' + res.target + ')' : ''));
+    // P72-D19 : aucune raison technique brute a l ecran ("outside", "absent").
+    const phrases = {
+      outside: 'Refus : cette cible est hors du projet.',
+      protected: 'Refus : cette cible est protegee (confirmation explicite exigee).',
+      no_target: 'Sur quoi ? Donnez un chemin dans le projet.',
+    };
+    const phrase = phrases[res.reason] || 'Refus : cette cible ne peut pas etre utilisee.';
+    return report('ECHEC', phrase + (res.target ? ' Cible : "' + res.target + '".' : ''));
   }
   if (op === 'read') return doRead(root, res.rel, res.abs);
   if (op === 'list') return doList(root, res.rel, res.abs);
@@ -260,7 +267,7 @@ function handleOne(step, input, t) {
     const r = ops.remove(res.abs, res.rel, {
       approve: !!input.approve,
       confirmProtected: !!input.confirmProtected,
-      cls: res.cls, home, sessionId,
+      cls: res.cls, home, sessionId, root,
     });
     if (r.code === 'checkpoint_failed' || r.code === 'outside') {
       return report(r.status || 'ECHEC', r.text);
@@ -284,6 +291,10 @@ function handleOne(step, input, t) {
           protected: r.code === 'needs_protected_confirmation' });
     }
     if (r.code === 'absent') return absentReport({ target: res.rel, suggestions: [] }, op);
+    // P72-T3 : le point de retour d'une suppression DIRECTE etait perdu (seul
+    // le chemin "approbation puis oui" le memorisait) : "annule le run" ne
+    // pouvait donc rien restaurer. On le memorise ici aussi.
+    if (r.checkpoint && r.__dir) LAST_CKPT.set(sessionId, { dir: r.__dir, manifest: r.checkpoint });
     return report(r.status, r.text, { facts: r.facts, checkpoint: r.checkpoint, plan: r.plan });
   }
 
@@ -308,7 +319,7 @@ function executeApproved(hold, input) {
   const sid = hold.sessionId || input.sessionId || 'session';
   try {
     const r = ops.remove(hold.abs, hold.rel, { approve: true, confirmProtected: true,
-      cls: hold.cls, home: hold.home || hold.abs, sessionId: sid });
+      cls: hold.cls, home: hold.home || hold.abs, sessionId: sid, root: hold.root });
     if (r.checkpoint && r.__dir) LAST_CKPT.set(sid, { dir: r.__dir, manifest: r.checkpoint });
     const rest = PENDING_REST.get(sid) || [];
     PENDING_REST.delete(sid);

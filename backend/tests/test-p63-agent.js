@@ -21,6 +21,13 @@
  */
 'use strict';
 
+// P72-1 : le chemin rapide est ACTIF PAR DEFAUT dans le produit. Ce banc teste
+// la BOUCLE MODELE (choix, todo, plan, reprise) : on la coupe donc
+// explicitement, exactement comme un utilisateur qui pose SUDO_P70_FASTPATH=0.
+// Sans cette ligne, le chemin rapide traiterait les consignes de fichiers a la
+// place du modele et le banc mesurerait autre chose que ce qu'il annonce.
+process.env.SUDO_P70_FASTPATH = '0';
+
 const fs = require('fs');
 const os = require('os');
 const path = require('path');

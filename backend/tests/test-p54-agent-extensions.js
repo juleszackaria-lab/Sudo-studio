@@ -426,7 +426,10 @@ t('D4 boucle : aucun outil MCP dans les schemas tant que rien n\'est expose', as
   const r1 = await ask(setup(false, true));
   const names1 = (r1.chats[0].tools || []).map((x) => x.function.name);
   assert(names1.filter((n) => n.indexOf('mcp__') === 0).length === 0, 'aucun mcp__ par defaut');
-  assert(names1.indexOf('skill') !== -1, 'outil skill toujours propose');
+  // P72-C13 (regle utilisateur) : "skill" n'est expose QUE si un skill est
+  // actif. Sans skill actif, le proposer menait a not_found. La phrase
+  // d'origine ("outil skill toujours propose") disait l'inverse.
+  assert(names1.indexOf('skill') === -1, 'skill ne doit pas etre propose sans skill actif');
   const r2 = await ask(setup(true, true));
   const names2 = (r2.chats[0].tools || []).map((x) => x.function.name);
   assert(names2.indexOf('mcp__echo__echo') !== -1, 'outil expose present: ' + names2.join(','));

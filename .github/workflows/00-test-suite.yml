@@ -28,7 +28,7 @@ env:
 
 jobs:
   static-suite:
-    name: 49 suites (backend composer)
+    name: Toutes les suites backend (compositeur)
     runs-on: ubuntu-22.04
     timeout-minutes: 40
     steps:
@@ -104,6 +104,65 @@ jobs:
         with:
           name: P60-test-suite-log
           path: /tmp/suite.log
+          if-no-files-found: warn
+          retention-days: 30
+
+  # P72-2 : ACCEPTATION T1..T12, LANCEE COMME LE PRODUIT.
+  # Regles :
+  #   - l agent est demarre par AgentServer.js (le lanceur de l extension) ;
+  #   - AUCUNE variable SUDO_P70_FASTPATH n'est posee ici : le chemin rapide doit
+  #     etre actif PAR DEFAUT (prouve par l'en-tete de agent.log) ;
+  #   - une etape echec-si-posée verifie que ce fichier de workflow ne la pose
+  #     pas (controle negatif du test lui-meme).
+  p72-product-acceptance:
+    name: P72 - acceptation T1..T12 (AgentServer, env vierge)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Install backend deps
+        working-directory: backend
+        run: npm ci --no-audit --no-fund
+
+      - name: Install extension deps
+        working-directory: sudo-ai-extension
+        run: npm ci --no-audit --no-fund || npm install --no-audit --no-fund
+
+      - name: Controle negatif - ce job ne pose pas la variable
+        run: |
+          set -e
+          # On n'examine QUE le bloc de ce job (le job P70 teste, lui, le
+          # chemin rapide en posant la variable : c'est son objet).
+          BLOC=$(awk '/^  p72-product-acceptance:/{f=1} f&&/^  [a-z0-9-]+:$/&&!/p72-product-acceptance/{f=0} f' .github/workflows/00-test-suite.yml)
+          # Les commentaires peuvent citer la variable : on ne regarde que les
+          # lignes de code (une affectation "SUDO_P70_FASTPATH:").
+          if echo "$BLOC" | grep -v '^[[:space:]]*#' | grep -nE '^[[:space:]]*SUDO_P70_FASTPATH[[:space:]]*:' ; then
+            echo "ECHEC : ce job pose SUDO_P70_FASTPATH (la preuve produit serait truquee)."
+            exit 1
+          fi
+          if [ -n "${SUDO_P70_FASTPATH:-}" ]; then
+            echo "ECHEC : SUDO_P70_FASTPATH est posee dans l'environnement du job."
+            exit 1
+          fi
+          echo "OK : aucune variable de chemin rapide posee par ce job." 
+
+      - name: Acceptation T1..T12 (AgentServer.js, env vierge, fournisseur STUB)
+        run: node backend/tests/test-p72-product-acceptance.js
+        env:
+          # Volontairement rien : ni SUDO_P70_FASTPATH, ni profil force.
+
+      - name: Publier le journal de l agent (preuve)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: p72-agent-log
+          path: |
+            /tmp/p72prod-home-*/logs/agent.log
           if-no-files-found: warn
           retention-days: 30
 

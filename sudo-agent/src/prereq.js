@@ -154,6 +154,20 @@ async function envSnapshot(opts) {
     snapshotAt = nowMs();
     return snapshot;
   }
+  // P72-E : SOURCE UNIQUE. La detection est celle de "outils PC" (p70/env :
+  // registre + where + dossiers connus). Avant, cette sonde-ci utilisait le
+  // PATH herite et pouvait annoncer "absents=node,npm,..." 3 s apres une ligne
+  // "outils PC | trouves=6" : deux sources, deux reponses.
+  try {
+    const env70 = require('./p70/env');
+    const res = env70.resolveTools(SNAPSHOT_BINS, {});
+    const present = Object.keys(res.found || {});
+    const missing = SNAPSHOT_BINS.filter((b) => present.indexOf(b) === -1);
+    snapshot = { at: nowMs(), present, missing, versions: {}, paths: res.found || {},
+      source: 'unifie', pathUtilise: res.basePath };
+    snapshotAt = nowMs();
+    return snapshot;
+  } catch (_) { /* repli : sonde historique */ }
   const results = await Promise.all(SNAPSHOT_BINS.map((b) => probe(b, { timeoutMs: SNAPSHOT_TIMEOUT })));
   const present = [];
   const missing = [];
