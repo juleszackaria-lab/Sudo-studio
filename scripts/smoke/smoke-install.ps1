@@ -128,28 +128,6 @@ try {
         Add-Check 'build-manifest' 'PASS' ("commit={0} components=5 brand=P20-OK" -f $mf.sudo_studio_commit)
     } catch { Add-Check 'build-manifest' 'FAIL' $_.Exception.Message; throw 'manifest invalid' }
 
-    # -- 4bis. P73-D : le manifeste doit etre AFFICHE dans agent.log.
-    # La presence du fichier ne suffit pas : ce qui compte pour l'utilisateur et
-    # pour le support, c'est de lire dans agent.log QUEL build tourne (SHA des
-    # composants). Absent = paquet rouge.
-    try {
-        $logsDir = Join-Path $env:LOCALAPPDATA 'SudoStudio\logs'
-        $mfLine = $null
-        if (Test-Path $logsDir) {
-            foreach ($lg in (Get-ChildItem -Path $logsDir -Filter 'agent.log*' -ErrorAction SilentlyContinue)) {
-                $hit = Select-String -Path $lg.FullName -Pattern '^# build-manifest: ' -ErrorAction SilentlyContinue | Select-Object -First 1
-                if ($hit) { $mfLine = $hit.Line; break }
-            }
-        }
-        if (-not $mfLine) { throw ('agent.log sans ligne "# build-manifest:" (dossier ' + $logsDir + ')') }
-        if ($mfLine -notmatch 'ABSENT') {
-            Add-Check 'build-manifest-log' 'PASS' ($mfLine.Trim().Substring(0, [Math]::Min(150, $mfLine.Trim().Length)))
-        } else {
-            Add-Check 'build-manifest-log' 'FAIL' $mfLine.Trim()
-            throw 'agent.log annonce un manifeste ABSENT'
-        }
-    } catch { Add-Check 'build-manifest-log' 'FAIL' $_.Exception.Message; throw 'build manifest not logged' }
-
     # -- 5. branding: product.json + title-bar svg bytes --
     try {
         $pj = Get-Content (Join-Path $InstallDir 'resources\app\product.json') -Raw | ConvertFrom-Json
@@ -305,6 +283,31 @@ try {
         $env:SUDO_AGENT_PORT = $null
         $env:SUDO_AGENT_PROVIDER = $null
     }
+
+    # -- 8bis. P73-D (place corrige en P74) : le manifeste doit etre AFFICHE
+    # dans agent.log. Cette verification vivait AVANT le demarrage de l agent
+    # dans la version P73 : elle echouait donc a coup sur sur un paquet neuf
+    # (aucun agent.log n existe apres une installation silencieuse, l
+    # installateur ne lance rien). Elle est deplacee APRES l handshake, moment
+    # ou le journal existe reellement. Elle reste bloquante.
+    try {
+        $logsDir = Join-Path $env:LOCALAPPDATA 'SudoStudio\logs'
+        $mfLine = $null
+        if (Test-Path $logsDir) {
+            foreach ($lg in (Get-ChildItem -Path $logsDir -Filter 'agent.log*' -ErrorAction SilentlyContinue)) {
+                $hit = Select-String -Path $lg.FullName -Pattern '^# build-manifest: ' -ErrorAction SilentlyContinue | Select-Object -First 1
+                if ($hit) { $mfLine = $hit.Line; break }
+            }
+        }
+        if (-not $mfLine) { throw ('agent.log sans ligne "# build-manifest:" (dossier ' + $logsDir + ')') }
+        if ($mfLine -notmatch 'ABSENT') {
+            Add-Check 'build-manifest-log' 'PASS' ($mfLine.Trim().Substring(0, [Math]::Min(150, $mfLine.Trim().Length)))
+        } else {
+            Add-Check 'build-manifest-log' 'FAIL' $mfLine.Trim()
+            throw 'agent.log annonce un manifeste ABSENT'
+        }
+    } catch { Add-Check 'build-manifest-log' 'FAIL' $_.Exception.Message; throw 'build manifest not logged' }
+
 
     # -- 9. editor close -> 0 processes (start.bat monitor) --
     if ($SkipEditorTest) {
