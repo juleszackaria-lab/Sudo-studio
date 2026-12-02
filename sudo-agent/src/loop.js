@@ -440,7 +440,12 @@ async function runTurn(opts) {
     const p70env = require('./p70/env');
     const env70 = p70env.resolveTools(['node', 'npm', 'git', 'python', 'python3', 'pip', 'where']);
     p70env.setChildPath(env70.path);
-    jr('info', p70env.journalLine(env70));
+    // P73-D : le detail outil par outil (sortie de "where") n'a pas sa place en
+    // INFO : il noie les lignes utiles. Une seule ligne INFO, le detail en
+    // DEBUG (SUDO_AGENT_LOG_LEVEL=debug le reaffiche).
+    jr('info', 'outils PC | trouves=' + Object.keys(env70.found).length +
+      (env70.missing.length ? ' | absents=' + env70.missing.join(',') : ' | absents=aucun'));
+    jr('debug', p70env.journalLine(env70));
   } catch (e) {
     jr('warn', 'p70 env indisponible : ' + (e && e.message));
   }
@@ -496,7 +501,10 @@ async function runTurn(opts) {
             modelCalls: 0, t: t70 }, corr); } catch (_) {}
           try { log.info(p70timing.line(t70), { session: sessionId }, corr); } catch (_) {}
           // P72 : la ligne qui PROUVE le chemin rapide (intention + 0 appel modele).
-          try { log.info(p70timing.fastLine(extra70.intention || intention70, 0, t70), { session: sessionId }, corr); } catch (_) {}
+          try {
+            const resolu70 = status70 === 'TERMINE' ? 'ok' : (code70 || 'partiel');
+            log.info(p70timing.fastLine(extra70.intention || intention70, 0, t70, resolu70), { session: sessionId }, corr);
+          } catch (_) {}
           try { log.info('outils du tour', { session: sessionId,
             noms: (calls70 || []).map((c) => c.tool + '/' + c.code) }, corr); } catch (_) {}
         }
@@ -525,6 +533,47 @@ async function runTurn(opts) {
         return { status: 'done', model: '(sans modele)', runStatus: runStatus70,
           code: code70, text: text70, modelCalls: 0 };
       };
+      // P73-C : les fonctions de PLATEFORME passent AVANT le modele.
+      // "montre les journaux", "lance un diagnostic", "quelle est mon edition",
+      // "etat du runtime", "analyse le projet", "extensions", "devops",
+      // "environnement" : 0 appel modele, 5 s maximum, resume francais affiche.
+      // Le routeur regarde d'abord le VERBE d'operation, ensuite le domaine.
+      // Une fonction hors edition repond "non incluse dans votre edition".
+      if (!fr || !fr.handled) {
+        let pr = null;
+        let platMs = 0;
+        try {
+          const plat70 = require('./p70/platform-route');
+          const debutPlat = Date.now();
+          pr = await Promise.race([
+            plat70.tryHandle({ home: homeOf(opts.toolsCtx), root: root70,
+              backendUrl: process.env.SUDO_BACKEND_URL,
+              backendToken: process.env.SUDO_BACKEND_TOKEN,
+              ctxTokens: 4000, log: log }, prompt),
+            new Promise((resolve) => setTimeout(() => resolve({ handled: true, code: 'timeout',
+              tool: 'plateforme', text: 'La fonction de plateforme n a pas repondu en 5 secondes. ' +
+                'Aucun appel modele n a ete fait : rien n a ete invente.' }), 5000)),
+          ]);
+          platMs = Date.now() - debutPlat;
+        } catch (e) {
+          pr = null;
+          jr('warn', 'plateforme indisponible : ' + String((e && e.message) || e).slice(0, 160));
+        }
+        if (pr && pr.handled) {
+          const okPlat = pr.code === 'ok';
+          const stPlat = okPlat ? 'TERMINE' : 'PARTIEL';
+          const codePlat = 'plateforme_' + String(pr.tool || '?') + '_' + String(pr.code || '?');
+          try {
+            log.info('chemin rapide | intention=plateforme:' + String(pr.tool || '?') +
+              ' | resolu=' + String(pr.code || '?') + ' | appelsModele=0', { session: sessionId }, corr);
+          } catch (_) {}
+          return finish70(stPlat, pr.text, codePlat,
+            [{ tool: String(pr.tool || 'plateforme'), target: '', ok: okPlat, code: String(pr.code || '?') }],
+            { intention: 'plateforme:' + String(pr.tool || '?'),
+              timing: { total_ms: platMs, segments: { plateforme: platMs } } });
+        }
+      }
+
       const callsOfFacts = (facts) => {
         const out = [];
         for (const f of (facts && facts.deleted) || []) out.push({ tool: 'delete', target: f, ok: true, code: 'ok' });
@@ -575,6 +624,13 @@ async function runTurn(opts) {
           ok: ex.status === 'TERMINE', code: ex.status === 'TERMINE' ? 'ok' : 'echec' });
         const code = ex.status === 'TERMINE' ? 'p70_approuve_execute' : ('p70_approuve_' + ex.status.toLowerCase());
         return finish70(ex.status, ex.text, code, calls, { timing: ex.timing, p70: ex });
+      }
+
+      // P73-B8 : une intention reconnue mais NON traitee laisse une trace
+      // explicite. Sans cette ligne, "le chemin rapide n'a pas pris la demande"
+      // etait indistinguable de "le chemin rapide n'a pas vu la demande".
+      if (fr && !fr.handled && fr.why) {
+        try { log.info(p70timing.notApplicableLine(intention70, fr.why), { session: sessionId }, corr); } catch (_) {}
       }
 
       if (fr && fr.handled) {

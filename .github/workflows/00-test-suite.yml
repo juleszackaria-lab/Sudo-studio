@@ -11,6 +11,16 @@ name: 00 - Test suite (backend + extension)
 
 on:
   workflow_dispatch:
+    inputs:
+      heavy:
+        description: 'Rejouer aussi les suites LONGUES (modele reel, 5-28 min)'
+        required: false
+        default: 'false'
+  # P73 : les suites longues (modele reel) tournent la nuit au lieu de chaque
+  # push. AUCUN test n'est supprime : ils restent lancables a la demande
+  # (workflow_dispatch + heavy=true) et tournent chaque nuit.
+  schedule:
+    - cron: '0 2 * * *'
   push:
     branches: [main]
     paths:
@@ -114,6 +124,42 @@ jobs:
   #     etre actif PAR DEFAUT (prouve par l'en-tete de agent.log) ;
   #   - une etape echec-si-posée verifie que ce fichier de workflow ne la pose
   #     pas (controle negatif du test lui-meme).
+  # P73 : controles RAPIDES (aucun modele, aucun reseau) : routage plateforme
+  # (63 phrases FR/EN), resolveur de cible (20 cas + controles negatifs),
+  # suppression unifiee (dossier recursif, corbeille, refus .git), et le TEST
+  # AU NIVEAU DU PANNEAU (AgentServer reel -> AgentEngine reel -> script du
+  # panneau dans jsdom). Duree mesuree en local : environ 3 s de tests.
+  p73-quick:
+    name: P73 - controles rapides (routage, resolveur, suppression, panneau)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Installer les dependances backend
+        working-directory: backend
+        run: npm ci --no-audit --no-fund
+
+      - name: P73 routage plateforme (63 phrases FR/EN)
+        working-directory: backend
+        run: node tests/test-p73-routing.js
+
+      - name: P73 resolveur de cible (20 cas)
+        working-directory: backend
+        run: node tests/test-p73-resolver.js
+
+      - name: P73 suppression unifiee + refus .git (controles negatifs)
+        working-directory: backend
+        run: node tests/test-p73-guards.js
+
+      - name: P73 PANNEAU (AgentServer reel + moteur reel + jsdom)
+        working-directory: backend
+        run: node tests/test-p73-panel.js
+
   p72-product-acceptance:
     name: P72 - acceptation T1..T13 (AgentServer, env vierge)
     runs-on: ubuntu-22.04
@@ -261,6 +307,9 @@ jobs:
     name: P67 - modele reel (Qwen2.5-Coder-1.5B Q4_K_M)
     runs-on: ubuntu-22.04
     timeout-minutes: 60
+    # P73 : suite LONGUE (modele reel). Ne tourne plus a chaque push :
+    # nocturne + a la demande (dispatch heavy=true). Aucun test supprime.
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.heavy == 'true')
     continue-on-error: true
     steps:
       - uses: actions/checkout@v4
@@ -362,6 +411,9 @@ jobs:
     name: P68 - grammaire (50 consignes, vrai modele)
     runs-on: ubuntu-22.04
     timeout-minutes: 60
+    # P73 : suite LONGUE (modele reel). Ne tourne plus a chaque push :
+    # nocturne + a la demande (dispatch heavy=true). Aucun test supprime.
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.heavy == 'true')
     continue-on-error: true
     steps:
       - uses: actions/checkout@v4
@@ -427,6 +479,9 @@ jobs:
     name: P68 - fenetre de contexte reelle (2048/4096/8192)
     runs-on: ubuntu-22.04
     timeout-minutes: 90
+    # P73 : suite LONGUE (modele reel). Ne tourne plus a chaque push :
+    # nocturne + a la demande (dispatch heavy=true). Aucun test supprime.
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.heavy == 'true')
     continue-on-error: true
     steps:
       - uses: actions/checkout@v4
@@ -491,6 +546,9 @@ jobs:
     name: P69 - survie du runtime (300 appels + plantage injecte)
     runs-on: ubuntu-22.04
     timeout-minutes: 120
+    # P73 : suite LONGUE (modele reel). Ne tourne plus a chaque push :
+    # nocturne + a la demande (dispatch heavy=true). Aucun test supprime.
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.heavy == 'true')
     continue-on-error: true
     steps:
       - uses: actions/checkout@v4
@@ -545,6 +603,9 @@ jobs:
     name: P69 - l API survit au plantage du moteur (vrai modele)
     runs-on: ubuntu-22.04
     timeout-minutes: 60
+    # P73 : suite LONGUE (modele reel). Ne tourne plus a chaque push :
+    # nocturne + a la demande (dispatch heavy=true). Aucun test supprime.
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.heavy == 'true')
     continue-on-error: true
     steps:
       - uses: actions/checkout@v4
@@ -718,6 +779,9 @@ jobs:
     name: P71 modele reel - fenetre ${{ matrix.nctx }}
     runs-on: ubuntu-22.04
     timeout-minutes: 60
+    # P73 : suite LONGUE (modele reel). Ne tourne plus a chaque push :
+    # nocturne + a la demande (dispatch heavy=true). Aucun test supprime.
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.heavy == 'true')
     continue-on-error: true
     strategy:
       fail-fast: false

@@ -73,7 +73,12 @@ function buildDiagnosticBundle(opts) {
   let config = null;
   try { config = maskSecretsDeep(safeJson(opts.getConfig ? opts.getConfig() : null), 0); } catch (_) { config = null; }
 
-  push('versions.json', JSON.stringify({ extension: maskSecrets(extVersion), backend: backendInfo, logFormat: FORMAT_VERSION }, null, 2));
+  // P73-D : le manifeste de build du paquet installe part dans l'export. Sans
+  // lui, un diagnostic ne dit pas QUEL binaire tournait cote utilisateur.
+  let buildManifest = null;
+  try { buildManifest = maskSecretsDeep(safeJson(opts.getBuildManifest ? opts.getBuildManifest() : null), 0); } catch (_) { buildManifest = null; }
+  push('build.json', JSON.stringify(buildManifest || { found: false, raison: 'manifeste non fourni par l hote' }, null, 2));
+  push('versions.json', JSON.stringify({ extension: maskSecrets(extVersion), backend: backendInfo, build: (buildManifest && buildManifest.found) ? 'manifeste present' : 'manifeste absent', logFormat: FORMAT_VERSION }, null, 2));
   push('config-sanitized.json', JSON.stringify(config, null, 2));
   push('runtime-state.json', JSON.stringify(runtimeState, null, 2));
 

@@ -126,6 +126,21 @@ function resolve(root, raw, opts) {
   if (same.length === 1) return finish(same[0].rel, path.join(root, same[0].rel), root);
   if (same.length > 1) return { ok: false, reason: 'ambiguous', candidates: same.map((e) => e.rel).slice(0, 12) };
 
+  // 2-bis. P73-B7 : nom donne SANS le point initial. Les dossiers de projet
+  // commencent souvent par un point (.github, .gitlab, .vscode) et personne ne
+  // les prononce : "supprime le dossier github" doit trouver ".github".
+  // La correspondance reste UNIQUE : deux candidats -> question, rien de fait.
+  {
+    const sansPoint = wantLower.replace(/^\.+/, '');
+    const parPoint = entries.filter((e) => {
+      const b = e.rel.split('/').pop().toLowerCase().replace(/^\.+/, '');
+      return b === sansPoint;
+    });
+    if (parPoint.length === 1) return finish(parPoint[0].rel, path.join(root, parPoint[0].rel), root);
+    if (parPoint.length > 1) {
+      return { ok: false, reason: 'ambiguous', candidates: parPoint.map((e) => e.rel).slice(0, 12) };
+    }
+  }
   // 3. meme nom de base, unique
   const base = wantLower.split('/').pop();
   const byBase = entries.filter((e) => e.rel.split('/').pop().toLowerCase() === base);

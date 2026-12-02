@@ -1012,24 +1012,54 @@ async function hTodo(ctx, args) {
   return { ok: true, data: { id }, summary: 'tache terminee (' + id + ').' };
 }
 
-// P49-5: delete a file. Guards mirror write: boundary (via resolved),
-// read-this-session (no blind deletes), file-only. The series checkpoint
-// (taken by executeTool before the first mutating call) is the way back.
+// P49-5 / P73-B : suppression. Une SEULE implementation, partagee avec le
+// chemin rapide (p70/ops.remove) : elle gere le FICHIER et le DOSSIER RECURSIF,
+// produit un plan (chemin, type, nombre de fichiers, taille) affiche avant
+// d'agir, passe par la corbeille restaurable et VERIFIE le disque apres.
+// Le controle "lu pendant la session" (P49, anti-suppression aveugle) reste
+// applique aux fichiers ; pour un dossier la protection est le plan chiffre +
+// l'approbation du tour + la corbeille + le refus des cibles protegees.
 async function hDelete(ctx, args, resolved) {
   const r = resolved;
   if (!r.ok) return { ok: false, code: r.code, error: 'delete refuse: ' + r.reason };
   let st = null;
   try { st = fs.statSync(r.abs); } catch (_) { return richNotFound('delete', ctx, r, '.'); }
-  if (!st.isFile()) return { ok: false, code: 'not_file', error: 'delete refuse : ' + r.rel + ' n\'est pas un fichier (dossiers non pris en charge).' };
-  const readFiles = (ctx.session && ctx.session.meta && Array.isArray(ctx.session.meta.readFiles)) ? ctx.session.meta.readFiles : [];
-  if (readFiles.indexOf(r.rel) === -1) {
-    return { ok: false, code: 'not_read', error: 'delete refuse : ' + r.rel + ' n\'a pas ete lu pendant la session. Lisez-le d\'abord (protection contre les suppressions aveugles).' };
+  if (st.isFile()) {
+    const readFiles = (ctx.session && ctx.session.meta && Array.isArray(ctx.session.meta.readFiles)) ? ctx.session.meta.readFiles : [];
+    if (readFiles.indexOf(r.rel) === -1) {
+      return { ok: false, code: 'not_read', error: 'delete refuse : ' + r.rel + ' n\'a pas ete lu pendant la session. Lisez-le d\'abord (protection contre les suppressions aveugles).' };
+    }
+  } else if (!st.isDirectory()) {
+    return { ok: false, code: 'not_file', error: 'delete refuse : ' + r.rel + ' n\'est ni un fichier ni un dossier.' };
   }
   let lines = 0;
-  try { lines = fs.readFileSync(r.abs, 'utf8').split('\n').length; } catch (_) { lines = 0; }
-  try { fs.unlinkSync(r.abs); }
-  catch (e) { return { ok: false, code: 'io', error: 'delete: ' + String((e && e.message) || e).slice(0, 150) }; }
-  return { ok: true, data: { rel: r.rel, lines }, summary: 'supprime ' + r.rel + ' (' + lines + ' lignes).' };
+  if (st.isFile()) {
+    try { lines = fs.readFileSync(r.abs, 'utf8').split('\n').length; } catch (_) { lines = 0; }
+  }
+  const del = require('./p70/ops');
+  // P73-B : les cibles protegees du projet (.git, node_modules) exigent une
+  // confirmation EXPLICITE, y compris par l'outil : sans elle, refus.
+  const PROT = ['.git', 'node_modules'];
+  const seg0 = String(r.rel || '').replace(/^[.\/\\]+/, '').split(/[\/\\]/)[0].toLowerCase();
+  const cls = (PROT.indexOf('.' + seg0) !== -1 || PROT.indexOf(seg0) !== -1) ? 'protected' : (r.cls || 'project');
+  const res = del.remove(r.abs, r.rel, {
+    // L'approbation de l'operateur a DEJA ete demandee par la porte du tour
+    // (need-approval sur tout outil qui modifie). On ne la redemande pas ici,
+    // mais on ne la contourne pas : sans elle, la porte arrete l'appel.
+    approve: true,
+    confirmProtected: args && args.confirmProtected === true,
+    home: ctx.home, sessionId: ctx.sessionId, root: ctx.root, cls: cls,
+  });
+  if (!res.ok) {
+    return { ok: false, code: res.code || 'refused', error: res.text || 'suppression refusee.',
+      plan: res.plan || null };
+  }
+  return {
+    ok: true,
+    data: { rel: r.rel, kind: res.facts.kind, count: res.facts.count, lines,
+      trash: res.__dir || null, checkpoint: res.checkpoint || null, plan: res.plan || null },
+    summary: res.text + (st.isFile() ? ' (' + lines + ' lignes)' : ''),
+  };
 }
 
 // P49-5: rename/move a file. Source: exists + file + read this session.

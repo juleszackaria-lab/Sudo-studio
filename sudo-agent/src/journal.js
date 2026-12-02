@@ -150,15 +150,30 @@ function readBuildManifest(root) {
       const mf = JSON.parse(raw);
       const comps = mf && mf.components ? mf.components : {};
       const get = (k) => (comps[k] && comps[k].commit ? String(comps[k].commit) : 'inconnu');
+      // P73-D : le SHA-256 de chaque composant, pas seulement son commit. C'est
+      // la seule facon de savoir QUEL binaire tourne quand deux paquets portent
+      // le meme commit (reprise d'un build, artefact reutilise).
+      const sha = (k) => (comps[k] && comps[k].sha256 ? String(comps[k].sha256) : 'inconnu');
+      const short = (h) => (h && h !== 'inconnu' ? h.slice(0, 16) : 'inconnu');
       return {
         found: true, path: c,
         sudo_studio_commit: mf.sudo_studio_commit ? String(mf.sudo_studio_commit) : 'inconnu',
         agent: get('agent'), backend: get('backend'), runtime: get('runtime'),
+        extension: get('extension'),
+        sha: { agent: sha('agent'), backend: sha('backend'), runtime: sha('runtime'),
+          extension: sha('extension'), editor: sha('editor') },
+        shaShort: { agent: short(sha('agent')), backend: short(sha('backend')),
+          runtime: short(sha('runtime')), extension: short(sha('extension')) },
+        components: Object.keys(comps).length,
+        version: mf.version ? String(mf.version) : 'inconnu',
       };
     } catch (_) { /* candidat suivant */ }
   }
   return { found: false, path: null, tried: tried, sudo_studio_commit: 'inconnu',
-    agent: 'inconnu', backend: 'inconnu', runtime: 'inconnu' };
+    agent: 'inconnu', backend: 'inconnu', runtime: 'inconnu', extension: 'inconnu',
+    sha: { agent: 'inconnu', backend: 'inconnu', runtime: 'inconnu', extension: 'inconnu', editor: 'inconnu' },
+    shaShort: { agent: 'inconnu', backend: 'inconnu', runtime: 'inconnu', extension: 'inconnu' },
+    components: 0, version: 'inconnu' };
 }
 
 function gatherSessionInfo(opts) {
@@ -288,6 +303,14 @@ class AgentLogger {
         ' | manifest=' + flatField(bid.found ? bid.path : 'absent'),
       // P72-1 : en-tete lisible tel quel dans agent.log d'un paquet installe :
       //   "# chemin rapide: actif (source=produit)"
+      // P73-D : manifeste de build lisible tel quel dans agent.log du paquet
+      // installe. "absent" = le paquet est casse (la fumee du paquet echoue).
+      '# build-manifest: ' + flatField(bid.found ? 'present' : 'ABSENT') +
+        ' | version=' + flatField(bid.version) + ' | composants=' + flatField(bid.components) +
+        ' | sha256 agent=' + flatField(bid.shaShort && bid.shaShort.agent) +
+        ' backend=' + flatField(bid.shaShort && bid.shaShort.backend) +
+        ' runtime=' + flatField(bid.shaShort && bid.shaShort.runtime) +
+        ' extension=' + flatField(bid.shaShort && bid.shaShort.extension),
       '# chemin rapide: ' + flatField(facts.fastpathCoupe ? 'inactif' : 'actif') +
         ' [source=' + flatField(facts.fastpathSource) + ']' +
         (facts.fastpathCoupe ? ' [SUDO_P70_FASTPATH=0]' : ''),

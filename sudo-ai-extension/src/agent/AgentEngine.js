@@ -293,11 +293,27 @@ class AgentEngine extends EventEmitter {
     _onSse(sid, type, obj, addText) {
         const o = obj || {};
         if (type === 'message.delta' && typeof o.text === 'string') {
+            // P73-A : on retient le texte deja diffuse pour savoir, a la fin du
+            // message, s'il faut le pousser (chemins sans modele : aucun delta).
+            this._sseText = (this._sseText || '') + o.text;
             addText(o.text);
             this._raw('delta', { text: o.text, sessionId: sid });
             this._leg('delta', { text: o.text });
         } else if (type === 'message.done' && typeof o.text === 'string') {
+            // P73-A (cause racine D1) : le calcul deterministe, l'audit, le
+            // chemin rapide et les fonctions de plateforme n'envoient AUCUN
+            // message.delta : leur reponse existe seulement ici. L'ancien code
+            // jetait o.text -> l'ecran restait vide ("Build termine" seul).
+            const dejaVu = this._sseText || '';
+            if (o.text && o.text !== dejaVu) {
+                this._raw('delta', { text: o.text, sessionId: sid });
+                this._leg('delta', { text: o.text });
+            }
+            this._sseText = '';
             this._raw('delta', { text: '', done: true, sessionId: sid });
+        } else if (type === 'message.start') {
+            // un nouveau message : le compteur repart de zero.
+            this._sseText = '';
         } else if (type === 'tool.start') {
             const d = { phase: 'start', tool: o.tool || '?', callId: o.callId || '',
                 args: (o.args && typeof o.args === 'object') ? o.args : null,

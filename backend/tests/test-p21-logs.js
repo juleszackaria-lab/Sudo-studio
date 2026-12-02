@@ -239,7 +239,9 @@ async function main() {
   const bundle = buildDiagnosticBundle(OPTS_E);
   const names = bundle.files.map((f) => f.name).sort();
   check('E1: bundle file list is exact (current+.1 tails, no jsonl, no strays)',
-    JSON.stringify(names) === JSON.stringify(['config-sanitized.json', 'logs/backend.log.1.tail.log', 'logs/backend.log.tail.log',
+    // P73-D : build.json (manifeste de build du paquet : version + SHA des
+    // composants) entre dans l'export, a cote de versions.json.
+    JSON.stringify(names) === JSON.stringify(['build.json', 'config-sanitized.json', 'logs/backend.log.1.tail.log', 'logs/backend.log.tail.log',
       'logs/sdk.log.tail.log', 'manifest.json', 'runtime-state.json', 'versions.json']) &&
     JSON.stringify(bundle.manifest.files) === JSON.stringify(names), names);
   const zipPath = path.join(dE, 'diag.zip');
@@ -255,7 +257,7 @@ async function main() {
   const zipRed = back.reduce((n, e) => n + (e.data.toString('utf8').match(/\[REDACTED\]/g) || []).length, 0);
   check('E3: zero secrets in the zip, redactions present', zipLeak.length === 0 && zipRed >= 3, { zipLeak: zipLeak.map((e) => e.name), zipRed });
   check('E4: no project content, manifest says so',
-    backNames.every((n) => /^(manifest|versions|config-sanitized|runtime-state)\.json$|^logs\/[\w-]+\.log(\.\d+)?\.tail\.log$/.test(n)) &&
+    backNames.every((n) => /^(manifest|versions|build|config-sanitized|runtime-state)\.json$|^logs\/[\w-]+\.log(\.\d+)?\.tail\.log$/.test(n)) &&
     bundle.manifest.projectContent === 'never included' && bundle.manifest.secrets === 'masked ([REDACTED])');
   const dE5 = subdir('e5');
   fs.writeFileSync(path.join(dE5, 'big.log'), Array.from({ length: 5000 }, (_, i) => 'row' + i).join('\n') + '\n');

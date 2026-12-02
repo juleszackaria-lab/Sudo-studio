@@ -1863,6 +1863,23 @@ async function exportDiagnostics() {
         try { if (backend && backend.getRuntimeStatus) runtimeState = await backend.getRuntimeStatus().catch(() => null); } catch (_) {}
         const out = diag.exportDiagnosticsZip({
             getExtensionVersion: () => { try { return require('./package.json').version; } catch (_) { return 'unknown'; } },
+            // P73-D : manifeste de build du PAQUET (SHA des trois composants).
+            // Lu a cote de l'extension installee, jamais invente : absent = found:false.
+            getBuildManifest: () => {
+                const fsx = require('fs');
+                const px = require('path');
+                const cands = [];
+                try { cands.push(px.join(__dirname, '..', 'build-manifest.json')); } catch (_) {}
+                try { if (process.env.SUDO_STUDIO_ROOT) cands.push(px.join(process.env.SUDO_STUDIO_ROOT, 'build-manifest.json')); } catch (_) {}
+                for (const c of cands) {
+                    try {
+                        const mf = JSON.parse(fsx.readFileSync(c, 'utf8'));
+                        return { found: true, path: c, version: mf.version, date: mf.date,
+                            sudo_studio_commit: mf.sudo_studio_commit, components: mf.components, files: mf.files };
+                    } catch (_) { /* candidat suivant */ }
+                }
+                return { found: false, tried: cands };
+            },
             getBackendInfo: () => backendInfo,
             getRuntimeState: () => runtimeState,
             getConfig: () => {

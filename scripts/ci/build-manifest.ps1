@@ -183,7 +183,9 @@ $mf = [ordered]@{
         runtime   = [ordered]@{ commit = $rtRun.head_sha; date = $rtRun.created_at; run_id = $RuntimeRunId; sha256 = Sha-Of 'runtime.exe'; touch = $runtimeTouch;
                                 equivalent_to = $(if ($rtRun.head_sha -ne $SudoStudioCommit) { $SudoStudioCommit } else { $null }) }
         editor    = [ordered]@{ version = $EditorVersion; product = $pj.nameShort; sha256 = Sha-Of 'SudoStudio.exe' }
-        extension = [ordered]@{ commit = $SudoStudioCommit; version = $extVer; container = 'sudo-studio'; views = $extViews }
+        # P73-D : SHA-256 de l'extension, comme backend/runtime/agent. Les QUATRE
+        # composants livrables portent donc leur empreinte dans le manifeste.
+        extension = [ordered]@{ commit = $SudoStudioCommit; version = $extVer; container = 'sudo-studio'; views = $extViews; sha256 = (Sha-Of 'extensions\sudo-ai\extension.js'); files = [ordered]@{ 'extensions\sudo-ai\extension.js' = (Sha-Of 'extensions\sudo-ai\extension.js'); 'extensions\sudo-ai\package.json' = (Sha-Of 'extensions\sudo-ai\package.json') } }
         agent     = [ordered]@{ commit = $SudoStudioCommit; path = 'sudo-agent\src\server.js'; sha256 = Sha-Of 'sudo-agent\src\server.js' }
     }
     brand              = [ordered]@{

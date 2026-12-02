@@ -246,7 +246,13 @@ function stubProvider() {
     // ---------------------------------------------------------------- T8
     // Une consigne qui n'est ni un fichier ni un audit passe au MODELE : c'est
     // la que la surface d'outils est construite et journalisee.
-    await tour(sid, 'explique moi ce que fait ce projet');
+    // P73 : la consigne est une ACTION qui demande le modele. L'ancienne
+    // ("explique moi ce que fait ce projet") est classee QUESTION et ne passe
+    // pas par la construction de la surface ; ce job ne devenait vert que
+    // parce que T5 ("supprime src.ts", cible absente) retombait sur le modele —
+    // exactement le defaut D2 que P73 supprime. La preuve est donc desormais
+    // obtenue par une consigne qui appelle vraiment le modele.
+    await tour(sid, 'ajoute une section installation au README du projet');
     const tours8 = journal().split('\n').filter((l) => l.indexOf('outils exposes au modele') !== -1);
     const dernier8 = tours8[tours8.length - 1] || '';
     check('T8 la surface d outils est journalisee a chaque tour modele', tours8.length >= 1, 'lignes=' + tours8.length);

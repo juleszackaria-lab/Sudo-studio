@@ -38,11 +38,22 @@ function line(t) {
 }
 
 /** P72 : la ligne exigee pour un tour du chemin rapide (aucun modele). */
-function fastLine(intention, modelCalls, t) {
+function fastLine(intention, modelCalls, t, resolu) {
   const n = Number(modelCalls) || 0;
-  const head = 'chemin rapide | intention=' + String(intention || 'inconnue') + ' | appelsModele=' + n;
+  // P73-B8 : "intention=... | resolu=... | appelsModele=..." (resolu = ce qui a
+  // ete reellement traite, pas ce qui a ete reconnu).
+  const head = 'chemin rapide | intention=' + String(intention || 'inconnue') +
+    ' | resolu=' + String(resolu === undefined ? '-' : (resolu || '-')) +
+    ' | appelsModele=' + n;
   if (!t) return head;
   return head + ' | total=' + t.total_ms + 'ms';
 }
 
-module.exports = { start, line, fastLine };
+/** P73-B8 : une intention reconnue mais NON traitee le dit, au lieu de tomber
+ *  silencieusement dans la boucle modele. */
+function notApplicableLine(intention, raison) {
+  return 'chemin rapide | non applicable | intention=' + String(intention || 'inconnue') +
+    ' | raison=' + String(raison || 'inconnue');
+}
+
+module.exports = { start, line, fastLine, notApplicableLine };

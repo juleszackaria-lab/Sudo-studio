@@ -245,8 +245,39 @@ function handleOne(step, input, t) {
     // Cible absente : la resolution guidee (liste, "cible abandonnee", arret
     // apres 2 echecs) appartient au moteur. On lui rend la main au lieu de
     // court-circuiter ses protections.
+    // P73-B7 : la reponse "cible absente" n'est rendue par le chemin rapide que
+    // si la demande est VRAIMENT une demande de fichier : consigne courte, ou
+    // operation destructive (supprimer/deplacer/renommer/copier), la ou une
+    // chute silencieuse vers le modele a coute 148 s et 4 appels (defaut D2).
+    // Une consigne longue et bavarde qui mentionne un outil garde le modele.
+    const mots70 = String(input && input.prompt || '').trim().split(/\s+/).filter(Boolean).length;
+    // Perimetre P73 : la SUPPRESSION (le cas ou la chute silencieuse vers le
+    // modele a coute 148 s et 4 appels). Les autres operations gardent le
+    // comportement historique : la resolution guidee appartient au moteur.
+    const destructif70 = String(step.op) === 'delete';
+    const parle70 = destructif70 || mots70 <= 8 && destructif70;
+    if (res.reason === 'absent' && !parle70) {
+      return { handled: false, why: 'cible absente sur une consigne longue : le modele decide', modelCalls: 0 };
+    }
+    if (res.reason === 'no_target' && !parle70) {
+      return { handled: false, why: 'cible non precisee sur une consigne longue : le modele decide', modelCalls: 0 };
+    }
     if (res.reason === 'absent') {
-      return { handled: false, why: 'cible absente : resolution et liste gerees par le moteur', modelCalls: 0 };
+      // P73-B7 : une intention CLAIRE (verbe + cible) dont la cible n'existe
+      // pas ne part PAS silencieusement au modele (defaut D2 : 148 s, 4 appels,
+      // ECHEC). Le chemin rapide le DIT, avec les noms proches, et ne touche a
+      // rien. La liste guidee du moteur reste possible : dites "liste".
+      const proches = (res.suggestions || []).slice(0, 5);
+      const cible = String(res.target || step.target || '');
+      const liste = proches.length ? (' Plus proches : ' + proches.join(', ') + '.') : '';
+      return report('ECHEC',
+        'La cible "' + cible + '" n existe pas sur le disque (verifie).' + liste +
+        ' Rien n a ete modifie. Donnez le chemin exact, ou dites "liste" pour voir les fichiers.',
+        { facts: { deleted: [], created: [], modified: [] }, notFound: true, candidates: proches });
+    }
+    if (res.reason === 'no_target') {
+      return report('EN_ATTENTE', 'Quelle cible ? Donnez un chemin dans le projet. Rien n a ete modifie.',
+        { needsTarget: true });
     }
     if (res.reason === 'no_target') {
       return report('EN_ATTENTE', 'Sur quoi ? Donnez un chemin dans le projet (je ne devine pas la cible).', { needsTarget: true });
