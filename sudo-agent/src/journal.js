@@ -155,16 +155,35 @@ function corrFromReq(req) {
 // P72-0 : identifiant de build REEL des trois composants. Le manifeste est
 // produit par le packager et livre DANS le paquet ; sans lui on ecrit
 // "inconnu" (jamais une valeur inventee).
-function readBuildManifest(root) {
-  const tried = [];
+function manifestCandidates(root, extraBases) {
   const cands = [];
-  if (root) cands.push(path.join(root, 'build-manifest.json'));
-  if (process.env.SUDO_STUDIO_ROOT) cands.push(path.join(process.env.SUDO_STUDIO_ROOT, 'build-manifest.json'));
-  // P74-10 : le manifeste est cherche AUSSI par rapport au fichier lui-meme
-  // (<install>\sudo-agent\src\journal.js -> <install>\build-manifest.json).
-  // Sans cela, un agent lance depuis un autre dossier de travail annoncait
-  // "manifeste ABSENT" alors que le paquet le contenait (fumee du paquet).
-  try { cands.push(path.join(path.resolve(__dirname, '..', '..'), 'build-manifest.json')); } catch (_) { /* ignore */ }
+  const add = (p) => { if (p && cands.indexOf(p) === -1) cands.push(p); };
+  if (root) add(path.join(root, 'build-manifest.json'));
+  if (process.env.SUDO_STUDIO_ROOT) add(path.join(process.env.SUDO_STUDIO_ROOT, 'build-manifest.json'));
+  add(path.join(process.cwd(), 'build-manifest.json'));
+  // P74-11 : l installation est deduite du SCRIPT, pas du dossier de travail.
+  // Sous Electron (ELECTRON_RUN_AS_NODE), __dirname peut designer le dossier de
+  // l application et non celui du script : on remonte donc depuis __dirname,
+  // depuis process.argv[1] et depuis le binaire, sur 5 niveaux.
+  const bases = (extraBases || []).slice();
+  try { bases.push(__dirname); } catch (_) { /* ignore */ }
+  try { if (process.argv[1]) bases.push(path.dirname(path.resolve(process.argv[1]))); } catch (_) { /* ignore */ }
+  try { bases.push(path.dirname(process.execPath)); } catch (_) { /* ignore */ }
+  for (const b of bases) {
+    let d = b;
+    for (let i = 0; i < 5; i++) {
+      add(path.join(d, 'build-manifest.json'));
+      const up = path.dirname(d);
+      if (up === d) break;
+      d = up;
+    }
+  }
+  return cands;
+}
+
+function readBuildManifest(root, extraBases) {
+  const tried = [];
+  const cands = manifestCandidates(root, extraBases);
   for (const c of cands) {
     tried.push(c);
     try {
@@ -178,7 +197,7 @@ function readBuildManifest(root) {
       const sha = (k) => (comps[k] && comps[k].sha256 ? String(comps[k].sha256) : 'inconnu');
       const short = (h) => (h && h !== 'inconnu' ? h.slice(0, 16) : 'inconnu');
       return {
-        found: true, path: c,
+        found: true, path: c, tried: tried,
         sudo_studio_commit: mf.sudo_studio_commit ? String(mf.sudo_studio_commit) : 'inconnu',
         agent: get('agent'), backend: get('backend'), runtime: get('runtime'),
         extension: get('extension'),
@@ -359,6 +378,7 @@ function createLogger(opts) {
 module.exports = {
   FORMAT_VERSION,
   readBuildManifest,
+  manifestCandidates,
   LEVELS,
   resolveLevel,
   createLogger,

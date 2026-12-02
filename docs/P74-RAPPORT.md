@@ -2,8 +2,17 @@
 
 Date : 2026-09-24 (horodatage GitHub des runs : 2026-12-02, horloge des runners).
 Branche : `main` uniquement. Aucun nouveau fichier de workflow.
-Commit P74 : **`2045a529d0a839c82153a754fb85f9c1aeb5d8c3`** (36 fichiers, +3253 / −636).
+Commits P74 (tous sur `main`) :
+`2045a52` (cœur, 36 fichiers, +3253/−636) → `b1b0731` (fumée : vérification du
+manifeste replacée après le démarrage de l'agent) → `f84dc50` (cas d : un seul
+dossier de journaux) → **`59a73e7` (tête, manifeste lu depuis le dossier
+d'installation)**.
 Référence précédente : `d6ffb02` (P73).
+
+> **Trois défauts réels ont été trouvés par la construction du paquet**, donc
+> après les tests unitaires : voir §2.7. C'est exactement ce que l'étape 0
+> devait produire, et c'est pourquoi le paquet a été reconstruit trois fois
+> plutôt que publié rouge.
 
 Règle de lecture : une ligne **PROUVÉ** vient d'une commande exécutée et d'une
 sortie lisible (locale ou CI). Une ligne **NON PROUVÉ ICI** n'a pas été mesurée
@@ -141,6 +150,33 @@ et fourni l'instrument qui tranchera sur le poste.
   elle avait été observée, la retirer falsifierait la mesure ; en mode strict
   elle est bloquée comme tout hôte non local.
 
+### 2.7 Défauts trouvés par la construction du paquet (fumée installée)
+
+1. **La vérification P73-D était placée avant le démarrage de l'agent.** Le
+   contrôle « le manifeste doit être lisible dans agent.log » s'exécutait juste
+   après l'installation silencieuse, alors que l'installateur ne lance aucun
+   processus : `agent.log` ne pouvait pas exister. Ce contrôle n'avait jamais
+   tourné (aucun paquet construit en P73). **Corrigé** en le déplaçant après
+   l'handshake de l'agent (`b1b0731`), sans le rendre facultatif.
+2. **Journaux à deux endroits (cas d du prompt).** `agent.log` était écrit sous
+   `%LOCALAPPDATA%\SudoStudio\agent\logs` tandis que `runtime.log` et le
+   backend écrivaient sous `%LOCALAPPDATA%\SudoStudio\logs`. **Corrigé**
+   (`f84dc50`) : tous les journaux dans `%LOCALAPPDATA%\SudoStudio\logs`
+   (`agent.log`, `agent.jsonl`, composants), l'état par projet restant sous
+   `SudoStudio\agent\workspaces\<empreinte>`. Surcharge support :
+   `SUDO_AGENT_LOGS_DIR`. Scripts PC (`agent-p72.ps1`, `agent-p73.ps1`,
+   `collect-and-verify-p74.ps1`) réalignés.
+3. **Le manifeste n'était pas trouvé par l'agent.** Lancé depuis un autre
+   dossier de travail (cas du paquet installé), l'agent cherchait
+   `build-manifest.json` dans son `cwd` et annonçait « ABSENT » : la fumée du
+   paquet échouait, et le support ne pouvait pas lire quel build tournait.
+   **Corrigé** (`59a73e7`) : le manifeste est aussi cherché à la racine déduite
+   du fichier (`<install>\sudo-agent\src\journal.js` → `<install>`).
+
+Ces trois points sont couverts par `backend/tests/test-p74-logs.js`
+(**9 checks, 0 échec**) dont un contrôle négatif « sans manifeste →
+`found=false`, jamais une valeur inventée ».
+
 ### 2.6 Catalogue de modèles — une seule source (partie 5)
 
 - **Cause racine** : trois listes indépendantes (13 dans `RuntimePanel.js`,
@@ -182,7 +218,7 @@ et fourni l'instrument qui tranchera sur le poste.
 | « L'import d'avis signés existe » | **NON PROUVÉ — déclaration retirée** | Désactivé et affiché comme tel ; procédure de clé fournie, jamais exercée |
 | « L'analyse de projet est réelle, pas simulée » | **PROUVÉ (code + exécution)** | Route branchée sur `biz.analyze`, 404 si dossier absent |
 | « AutoFix vérifie sur disque » | **PARTIEL** | Côté route : 501 explicite ; l'écriture vérifiée est celle du panneau, mesurée par `verify-sale-ready.ps1` (V1.5) — **NON PROUVÉ ICI** |
-| « Les journaux sont au bon endroit » | **NON PROUVÉ ICI** | Script de collecte fourni (E0.4) |
+| « Les journaux sont au bon endroit » | **PROUVÉ (test) + corrigé** | Un seul dossier `<state>\logs` ; `test-p74-logs.js` 9/9 ; fumée du paquet vérifie agent.log |
 | « Recommandations déterministes ≤ 2 s sans modèle » | **NON PROUVÉ ICI** | Mesure sur paquet : `verify-sale-ready.ps1` V1.2 |
 | « Les performances affichées sont mesurées sur la machine » | **PARTIEL** | `scripts/bench-pc.ps1` écrit le JSON ; l'écran « Configuration requise » n'a **pas** été recâblé en P74 → à faire, sinon l'écran ne doit pas afficher de chiffres |
 | « Aucune référence de marque Microsoft dans le produit » | **NON PROUVÉ** | `product.json` (surcharges VSCodium) contient encore des chaînes Microsoft ; `voiceWsUrl` et les URL de documentation sont absentes. Recherche de marque non faite |
@@ -207,9 +243,9 @@ et fourni l'instrument qui tranchera sur le poste.
 
 ## 5. Durées CI (budget : +2 min maximum)
 
-| Workflow | Avant (P73, `8a94ad6`) | Après (P74, `2045a52`) | Δ |
+| Workflow | Avant (P73, `8a94ad6`) | Après (P74, `59a73e7`) | Δ |
 |---|---|---|---|
-| `00 - Test suite` (run 46938688028 → 46945641379) | 6,0 min | **4,9 min** | **−1,1 min** |
+| `00 - Test suite` (run 46938688028 → tête P74) | 6,0 min | **4,6 min** | **−1,4 min** |
 | `01 - Build Backend EXE` (46945584684) | — | 1,3 min | +0 (inchangé) |
 | `02 - Build Runtime` (46945598092) | — | 13,5 min | +0 (inchangé) |
 
@@ -223,7 +259,7 @@ restent sur scripts PC / déclenchement manuel.
 |---|---|---|---|---|
 | `test-p47-sidebar.js` | 59 commandes | 60 commandes | nouvelle commande « Strict Sealed Mode » | — |
 | `test-p64-profiles.js` | 13 modèles | 12 modèles | retrait du 3B non commercial (+ assertion d'absence) | — |
-| `test-p74-*.js` (3 fichiers) | absents | 44 checks | preuves P74 | `collect-and-verify-p74.ps1`, `verify-sale-ready.ps1` |
+| `test-p74-*.js` (4 fichiers) | absents | 53 checks | preuves P74 (auth 15, catalogue 12, étanchéité 17, journaux 9) | `collect-and-verify-p74.ps1`, `verify-sale-ready.ps1` |
 | `test-p72-product-acceptance.js` | exclu de `run-all` | inchangé | suite lourde, en CI dédiée | `agent-p72.ps1` |
 
 ---
@@ -233,12 +269,14 @@ restent sur scripts PC / déclenchement manuel.
 | Exécution | Résultat |
 |---|---|
 | `backend/tests/run-all.js` (local, 212 s) | **90 suites, 0 échec** |
-| `00 - Test suite` en CI sur `2045a52` | **succès** (4,9 min, run 46945641379) |
+| `00 - Test suite` en CI sur `2045a52` | **succès**, 4,9 min |
+| `00 - Test suite` en CI sur `59a73e7` (tête) | **succès**, 4,6 min |
 | `test-p74-auth.js` | 15/15 |
 | `test-p74-catalog.js` | 12/12 |
 | `test-p74-sealed.js` | 17/17 |
+| `test-p74-logs.js` | 9/9 |
 | `01 - Build Backend EXE` sur `2045a52` | **succès** |
-| `02 - Build Runtime` sur `2045a52` | **succès** |
+| `02 - Build Runtime` sur `2045a52` | **succès** (13,5 min) |
 
 ---
 

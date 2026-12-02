@@ -90,6 +90,15 @@ fs.writeFileSync(path.join(fakeInstall, 'build-manifest.json'), JSON.stringify({
   },
 }));
 const bid = journal.readBuildManifest(fakeInstall);
+// 8. La decouverte remonte depuis le dossier du SCRIPT (cas Electron, ou
+//    __dirname ne designe pas le dossier du script).
+const scriptDir = path.join(fakeInstall, 'sudo-agent', 'src');
+const parScript = journal.readBuildManifest(null, [scriptDir]);
+check('8 manifeste trouve en remontant depuis le dossier du script',
+  parScript.found === true && parScript.version === 'p74-test',
+  JSON.stringify({ found: parScript.found, tried: (parScript.tried || []).slice(0, 3) }));
+check('8b CONTROLE NEGATIF : depuis un dossier isole, found=false',
+  journal.readBuildManifest(null, [path.join(tmp, 'isole')]).found === false);
 check('7 le manifeste est lu a la racine de l installation',
   bid.found === true && bid.version === 'p74-test' && bid.shaShort.agent === 'aaaa1111',
   JSON.stringify({ found: bid.found, v: bid.version, a: bid.shaShort && bid.shaShort.agent }));

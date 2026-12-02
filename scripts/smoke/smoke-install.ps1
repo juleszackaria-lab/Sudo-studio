@@ -295,7 +295,9 @@ try {
         $mfLine = $null
         if (Test-Path $logsDir) {
             foreach ($lg in (Get-ChildItem -Path $logsDir -Filter 'agent.log*' -ErrorAction SilentlyContinue)) {
-                $hit = Select-String -Path $lg.FullName -Pattern '^# build-manifest: ' -ErrorAction SilentlyContinue | Select-Object -First 1
+                # P74-11 : on retient la DERNIERE ligne (demarrage le plus recent).
+                # Lire la premiere masquerait un demarrage ulterieur correct.
+                $hit = Select-String -Path $lg.FullName -Pattern '^# build-manifest: ' -ErrorAction SilentlyContinue | Select-Object -Last 1
                 if ($hit) { $mfLine = $hit.Line; break }
             }
         }
