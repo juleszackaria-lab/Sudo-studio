@@ -195,6 +195,9 @@ $mf = [ordered]@{
         exeIcon      = 'PASS'
     }
 }
-($mf | ConvertTo-Json -Depth 8) | Set-Content (Join-Path $BuildDir 'build-manifest.json') -Encoding UTF8
+# P74-12 : UTF-8 SANS BOM (PowerShell 5.1 en ajoute un avec -Encoding UTF8,
+# ce qui cassait JSON.parse cote agent et extension).
+$mfJson = ($mf | ConvertTo-Json -Depth 8)
+[System.IO.File]::WriteAllText((Join-Path $BuildDir 'build-manifest.json'), $mfJson, (New-Object System.Text.UTF8Encoding($false)))
 Write-Host ("[MANIFEST] PASS: {0} ss={1} backend=run{2} runtime=run{3} brand=P20-OK" -f $issVer, $SudoStudioCommit, $BackendRunId, $RuntimeRunId)
 exit 0

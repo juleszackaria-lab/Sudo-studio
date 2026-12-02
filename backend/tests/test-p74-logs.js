@@ -102,6 +102,17 @@ check('8b CONTROLE NEGATIF : depuis un dossier isole, found=false',
 check('7 le manifeste est lu a la racine de l installation',
   bid.found === true && bid.version === 'p74-test' && bid.shaShort.agent === 'aaaa1111',
   JSON.stringify({ found: bid.found, v: bid.version, a: bid.shaShort && bid.shaShort.agent }));
+// 9. CAUSE RACINE P74-12 : le manifeste livre porte un BOM (PowerShell 5.1).
+//    Il doit etre lu quand meme ; avant, JSON.parse jetait et l agent annoncait
+//    "manifeste ABSENT" sur un paquet pourtant valide.
+const avecBom = path.join(tmp, 'bom');
+fs.mkdirSync(avecBom, { recursive: true });
+fs.writeFileSync(path.join(avecBom, 'build-manifest.json'),
+  '\uFEFF' + JSON.stringify({ version: 'bom-v', components: { agent: { commit: 'c', sha256: 'feedface0001' } } }));
+const bidBom = journal.readBuildManifest(avecBom);
+check('9 un manifeste AVEC BOM est lu (cause racine de la fumee rouge)',
+  bidBom.found === true && bidBom.version === 'bom-v', JSON.stringify({ f: bidBom.found, v: bidBom.version }));
+
 const bidVide = journal.readBuildManifest(path.join(tmp, 'vide'));
 check('7b CONTROLE NEGATIF : sans manifeste, found=false (jamais une valeur inventee)',
   bidVide.found === false && bidVide.version === 'inconnu', JSON.stringify(bidVide.found));

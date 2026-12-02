@@ -187,7 +187,11 @@ function readBuildManifest(root, extraBases) {
   for (const c of cands) {
     tried.push(c);
     try {
-      const raw = fs.readFileSync(c, 'utf8');
+      // P74-12 : build-manifest.json est ecrit par PowerShell 5.1 avec
+      // `Set-Content -Encoding UTF8`, donc AVEC un BOM. JSON.parse refuse le
+      // BOM et lancait une exception : l agent annoncait "manifeste ABSENT"
+      // alors que le paquet le contenait (fumee du paquet rouge depuis P72).
+      const raw = fs.readFileSync(c, 'utf8').replace(/^\uFEFF/, '');
       const mf = JSON.parse(raw);
       const comps = mf && mf.components ? mf.components : {};
       const get = (k) => (comps[k] && comps[k].commit ? String(comps[k].commit) : 'inconnu');

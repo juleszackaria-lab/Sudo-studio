@@ -67,7 +67,8 @@ async function activate(ctx) {
         let mfRoot = null;
         try { if (vscode.env.appRoot) mfRoot = path.resolve(vscode.env.appRoot, '..', '..'); } catch (_) {}
         if (!mfRoot) mfRoot = path.resolve(__dirname, '..', '..');
-        const mf = JSON.parse(fs.readFileSync(path.join(mfRoot, 'build-manifest.json'), 'utf8'));
+        // P74-12 : le fichier peut porter un BOM (PowerShell 5.1).
+        const mf = JSON.parse(fs.readFileSync(path.join(mfRoot, 'build-manifest.json'), 'utf8').replace(/^\uFEFF/, ''));
         console.log('Sudo Studio build ' + (mf.version || '?') + ' commit ' + (mf.sudo_studio_commit || '?') + ' date ' + (mf.date || '?'));
     } catch (_) { console.log('Sudo Studio build dev (no build-manifest.json)'); }
 
