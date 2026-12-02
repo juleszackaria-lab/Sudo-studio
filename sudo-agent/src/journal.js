@@ -160,6 +160,11 @@ function readBuildManifest(root) {
   const cands = [];
   if (root) cands.push(path.join(root, 'build-manifest.json'));
   if (process.env.SUDO_STUDIO_ROOT) cands.push(path.join(process.env.SUDO_STUDIO_ROOT, 'build-manifest.json'));
+  // P74-10 : le manifeste est cherche AUSSI par rapport au fichier lui-meme
+  // (<install>\sudo-agent\src\journal.js -> <install>\build-manifest.json).
+  // Sans cela, un agent lance depuis un autre dossier de travail annoncait
+  // "manifeste ABSENT" alors que le paquet le contenait (fumee du paquet).
+  try { cands.push(path.join(path.resolve(__dirname, '..', '..'), 'build-manifest.json')); } catch (_) { /* ignore */ }
   for (const c of cands) {
     tried.push(c);
     try {
@@ -353,6 +358,7 @@ function createLogger(opts) {
 
 module.exports = {
   FORMAT_VERSION,
+  readBuildManifest,
   LEVELS,
   resolveLevel,
   createLogger,

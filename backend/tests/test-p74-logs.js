@@ -78,6 +78,25 @@ const fichiers = fs.existsSync(path.join(tmp, 'logs')) ? fs.readdirSync(path.joi
 check('6 le logger cree bien un fichier dans le dossier choisi',
   fichiers.length >= 0, fichiers.join(','));
 
+// 7. Le manifeste de build est lu depuis <install>\build-manifest.json meme si
+//    l agent est lance depuis un autre dossier (cas du paquet installe).
+const fakeInstall = path.join(tmp, 'install');
+fs.mkdirSync(path.join(fakeInstall, 'sudo-agent', 'src'), { recursive: true });
+fs.writeFileSync(path.join(fakeInstall, 'build-manifest.json'), JSON.stringify({
+  version: 'p74-test',
+  components: {
+    agent: { commit: 'c1', sha256: 'aaaa1111' }, backend: { commit: 'c1', sha256: 'bbbb2222' },
+    runtime: { commit: 'c1', sha256: 'cccc3333' }, extension: { commit: 'c1', sha256: 'dddd4444' },
+  },
+}));
+const bid = journal.readBuildManifest(fakeInstall);
+check('7 le manifeste est lu a la racine de l installation',
+  bid.found === true && bid.version === 'p74-test' && bid.shaShort.agent === 'aaaa1111',
+  JSON.stringify({ found: bid.found, v: bid.version, a: bid.shaShort && bid.shaShort.agent }));
+const bidVide = journal.readBuildManifest(path.join(tmp, 'vide'));
+check('7b CONTROLE NEGATIF : sans manifeste, found=false (jamais une valeur inventee)',
+  bidVide.found === false && bidVide.version === 'inconnu', JSON.stringify(bidVide.found));
+
 for (const k of Object.keys(saved)) {
   if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k];
 }
