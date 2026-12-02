@@ -155,6 +155,10 @@ function safeRequire(modPath, name) {
   }
 }
 
+// P74-16 : garde reseau installe AVANT le chargement des routes pour que
+// toute connexion sortante d un module soit deja couverte.
+try { require('./utils/netGuard').install(); } catch (e) { earlyLog('netGuard: ' + e.message); }
+
 earlyLog('Loading routes...');
 const adminRoutes       = safeRequire('./routes/admin.routes',       'admin');
 const emulatorRoutes    = safeRequire('./routes/emulator.routes',    'emulator');
@@ -168,6 +172,7 @@ const aiRoutes          = safeRequire('./routes/ai.routes',          'ai');
 const modelsRoutes      = safeRequire('./routes/models.routes',      'models');
 const sdkRoutes         = safeRequire('./routes/sdk.routes',         'sdk');
 const supervisorRoutes  = safeRequire('./routes/supervisor.routes',  'supervisor');
+const policiesRoutes    = safeRequire('./routes/policies.routes',    'policies');
 earlyLog('All routes loaded');
 
 // ================================================================
@@ -251,6 +256,7 @@ app.use('/', projectRoutes);
 app.use('/', devopsRoutes);
 app.use('/', aiRoutes);
 app.use('/', modelsRoutes);
+app.use('/', policiesRoutes);
 app.use('/', sdkRoutes);
 app.use('/', supervisorRoutes);
 

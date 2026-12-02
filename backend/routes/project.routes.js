@@ -20,63 +20,48 @@ const path = require('path');
  * }
  */
 router.post('/api/project/analyze', verifyToken, async (req, res) => {
+  // P74-1 : cette route renvoyait des chiffres INVENTES (142 fichiers, 5843
+  // lignes, "express@4.17.0 vulnerable"). C'etait une simulation presentee
+  // comme une analyse : inacceptable dans un produit vendu. Elle execute
+  // maintenant la MEME analyse deterministe que l'agent (sudo-agent/src/biz.js) :
+  // parcours reel du disque, langages reels, TODO/FIXME reels, CI et README
+  // reels. Aucun modele n'est appele.
   try {
-    const { projectPath, deep = false } = req.body;
-
-    if (!projectPath) {
-      return res.status(400).json({ error: 'projectPath is required' });
+    const { projectPath, deep = false } = req.body || {};
+    if (!projectPath) return res.status(400).json({ error: 'projectPath is required' });
+    let root = String(projectPath);
+    try { root = fs.realpathSync(root); } catch (_) { /* chemin brut */ }
+    let st = null;
+    try { st = fs.statSync(root); } catch (_) { st = null; }
+    if (!st || !st.isDirectory()) {
+      return res.status(404).json({ error: 'dossier introuvable', projectPath: root });
     }
-
-    logger.info('Project analysis started', { 
-      user: req.user.username,
-      projectPath,
-      deep
-    });
-
-    // Simuler l'analyse de projet
-    const analysis = {
-      projectPath,
+    const t0 = Date.now();
+    const biz = require(path.join(__dirname, '..', '..', 'sudo-agent', 'src', 'biz.js'));
+    const a = biz.analyze(root);
+    logger.info('Project analysis (reelle)', { user: req.user && req.user.username, root, ms: Date.now() - t0 });
+    return res.json({
+      projectPath: root,
       analysis_type: deep ? 'deep' : 'quick',
       timestamp: new Date().toISOString(),
+      source: 'analyse deterministe locale (sudo-agent/src/biz.js) - aucun modele',
       structure: {
-        files_count: 142,
-        directories_count: 28,
-        total_lines: 5843,
-        languages: {
-          'JavaScript': 65,
-          'TypeScript': 20,
-          'CSS': 10,
-          'JSON': 5
-        }
+        files_count: a.files,
+        directories_count: a.dirs,
+        total_lines: a.lines,
+        skipped: a.skipped,
+        languages: a.byLang,
       },
-      dependencies: {
-        total: 42,
-        outdated: 5,
-        vulnerable: 2,
-        unused: 3
-      },
-      issues: [
-        { type: 'security', severity: 'high', message: '2 vulnerable dependencies found' },
-        { type: 'quality', severity: 'medium', message: '3 unused dependencies' },
-        { type: 'performance', severity: 'low', message: 'Large bundle size detected' }
-      ],
-      recommendations: [
-        'Update vulnerable dependencies',
-        'Remove unused dependencies',
-        'Consider code splitting for better performance',
-        'Add unit tests (coverage: 45%)'
-      ],
-      metrics: {
-        complexity: 'medium',
-        maintainability: 72,
-        test_coverage: 45,
-        bundle_size: '1.2 MB'
-      },
-      score: 72
-    };
-
-    res.json(analysis);
-
+      manifests: a.manifests,
+      entry_points: a.entries,
+      tests: a.tests,
+      ci: a.ci,
+      readme: a.readme,
+      todo: a.todo,
+      fixme: a.fixme,
+      biggest: a.biggest,
+      duration_ms: Date.now() - t0,
+    });
   } catch (error) {
     logger.error('Project analysis failed', { error: error.message });
     res.status(500).json({ error: error.message });
@@ -92,77 +77,22 @@ router.post('/api/project/analyze', verifyToken, async (req, res) => {
  *   issues: string[] // types d'issues à corriger
  * }
  */
-router.post('/api/project/auto-fix', verifyToken, async (req, res) => {
-  try {
-    const { projectPath, issues = ['all'] } = req.body;
-
-    if (!projectPath) {
-      return res.status(400).json({ error: 'projectPath is required' });
-    }
-
-    logger.info('Auto-fix started', {
-      user: req.user.username,
-      projectPath,
-      issues
-    });
-
-    // Simuler l'auto-fix
-    const fixResult = {
-      projectPath,
-      timestamp: new Date().toISOString(),
-      issues_fixed: [
-        {
-          type: 'dependency',
-          issue: 'Outdated package: express@4.17.0',
-          fix: 'Updated to express@4.22.1',
-          status: 'fixed'
-        },
-        {
-          type: 'security',
-          issue: 'Vulnerable package: lodash@4.17.19',
-          fix: 'Updated to lodash@4.17.21',
-          status: 'fixed'
-        },
-        {
-          type: 'code-quality',
-          issue: 'Unused import in src/index.js',
-          fix: 'Removed unused import',
-          status: 'fixed'
-        },
-        {
-          type: 'formatting',
-          issue: 'Inconsistent indentation',
-          fix: 'Applied prettier formatting',
-          status: 'fixed'
-        }
-      ],
-      issues_skipped: [
-        {
-          type: 'breaking-change',
-          issue: 'Major version update available',
-          reason: 'Requires manual review',
-          status: 'skipped'
-        }
-      ],
-      summary: {
-        total_issues: 5,
-        fixed: 4,
-        skipped: 1,
-        failed: 0
-      },
-      next_steps: [
-        'Review changes in git diff',
-        'Run tests to verify fixes',
-        'Commit changes if all tests pass'
-      ]
-    };
-
-    res.json(fixResult);
-
-  } catch (error) {
-    logger.error('Auto-fix failed', { error: error.message });
-    res.status(500).json({ error: error.message });
-  }
+router.post('/api/project/auto-fix', verifyToken, (req, res) => {
+  // P74-3 : cette route renvoyait une liste de corrections FABRIQUEES
+  // ("Updated to express@4.22.1", "Removed unused import") sans avoir touche au
+  // disque. Une correction qui n'a pas eu lieu ne doit jamais etre annoncee.
+  // L'AutoFix reel est deterministe, avec diff, approbation et verification
+  // disque : il vit dans le panneau Project Analysis (approbation humaine
+  // obligatoire) et dans l'agent (outil d'ecriture approuve).
+  return res.status(501).json({
+    ok: false,
+    code: 'autofix_requires_panel',
+    error: 'Aucune correction automatique par cette route',
+    raison: 'Une correction doit etre montree (diff) et approuvee avant d ecrire. ' +
+      'Cette route ne modifie donc rien.',
+    ou: 'Panneau Project Analysis > recommandations > AutoFix (diff + confirmation + verification disque), ' +
+      'ou agent en mode BUILD avec approbation.',
+  });
 });
 
 /**

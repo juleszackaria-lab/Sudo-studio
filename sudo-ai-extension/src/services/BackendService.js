@@ -39,22 +39,40 @@ class BackendService {
     }
 
     /**
-     * Login and get auth token
+     * Jeton d'API du backend.
+     *
+     * P74-8 : plus AUCUN identifiant livre avec le produit. L'ancien code
+     * envoyait admin / admin123 (ecrit dans le source) puis retombait sur la
+     * chaine 'default-dev-token'. Ici, le jeton est celui de CETTE
+     * installation : fichier "%LOCALAPPDATA%\SudoStudio\backend\token",
+     * cree par le backend au premier demarrage (0600), lisible seulement par
+     * l'utilisateur de la machine.
+     *
+     * Si le fichier n'existe pas encore (backend pas demarre), on ne fabrique
+     * rien : le prochain appel reessaiera.
      */
-    async login() {
+    _readLocalToken() {
+        if (this.authToken) return this.authToken;
         try {
-            const response = await axios.post(`${this.baseUrl}/api/auth/login`, {
-                username: 'admin',
-                password: 'admin123'
-            }, { timeout: 5000 });
-            
-            this.authToken = response.data.token;
-            return this.authToken;
-        } catch (error) {
-            console.warn('Auto-login failed, using default token');
-            this.authToken = 'default-dev-token';
-            return this.authToken;
-        }
+            const fsx = require('fs');
+            const px = require('path');
+            const osx = require('os');
+            const base = process.env.LOCALAPPDATA || px.join(osx.homedir(), 'AppData', 'Local');
+            const root = process.env.SUDO_STUDIO_HOME || px.join(base, 'SudoStudio');
+            const file = px.join(root, 'backend', 'token');
+            const raw = fsx.readFileSync(file, 'utf8').trim();
+            if (raw) { this.authToken = raw; return raw; }
+        } catch (_) { /* pas encore de jeton : on ne devine rien */ }
+        return null;
+    }
+
+    async login() {
+        const tok = this._readLocalToken();
+        if (tok) return tok;
+        // Le jeton local n'est pas encore ecrit : on ne se connecte PAS avec un
+        // compte invente, on rend la main pour que l'appelant reessaie.
+        this.authToken = null;
+        return null;
     }
 
     /**

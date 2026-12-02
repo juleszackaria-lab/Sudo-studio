@@ -83,8 +83,9 @@ const extraInternal = [...internal].filter((c) => contributed.indexOf(c) === -1)
 check('C4: every non-internal command has >= 1 entry; internal list exact',
     missing.length === 0 && extraInternal.length === 0,
     'missing=' + JSON.stringify(missing) + ' extraInternal=' + JSON.stringify(extraInternal));
-check('C5: tree/internal partition covers all 59 commands exactly once',
-    contributed.length === 59 && covered.size + internal.size === 59 &&
+// P74-16 : 60 commandes (ajout de sudoStudio.toggleSealedMode, mode etanche).
+check('C5: tree/internal partition covers all 60 commands exactly once',
+    contributed.length === 60 && covered.size + internal.size === 60 &&
     [...covered].every((c) => !internal.has(c)),
     'covered=' + covered.size + ' internal=' + internal.size);
 // P48: tree labels are the EXACT English set (no emoji); panel webview
@@ -114,6 +115,8 @@ const EXPECTED_LABELS = {
     'sudoStudio.openLicensePanel': ['License Management'],
     'sudoStudio.openLogsFolder': ['Open Logs Folder'],
     'sudoStudio.exportDiagnostics': ['Export Diagnostics'],
+    // P74-16 : bascule du mode etanche strict
+    'sudoStudio.toggleSealedMode': ['Strict Sealed Mode'],
 };
 const EXPECTED_GROUPS = ['Agent', 'AI Runtime', 'Project', 'Environment',
     'Duplication', 'Security', 'Tools', 'Administration', 'Logs'];
@@ -164,7 +167,7 @@ check('D3: resetLayout collapses the single view only',
 check('D4: reveal-once per version kept (containerShownFor)',
     extSrc.indexOf('workbench.view.extension.sudo-studio') !== -1 &&
     extSrc.indexOf('sudoStudio.containerShownFor') !== -1);
-check('D5: all 59 commands still registered',
+check('D5: all 60 commands still registered',
     contributed.every((c) => regBlock.indexOf("'" + c + "'") !== -1),
     'count=' + contributed.length);
 

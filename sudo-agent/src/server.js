@@ -6,6 +6,10 @@
 const http = require('http');
 const crypto = require('crypto');
 const path = require('path');
+// P74-16 : mode etanche strict. Lit le meme etat que le backend
+// (<state>/sealed_mode.json) et bloque toute connexion non locale.
+try { require('./utils/netGuard').install(); } catch (e) { /* garde best effort : journalise plus bas */ }
+
 const { createLogger, newCorr, corrFromReq, maskSecrets, gatherSessionInfo } = require('./journal');
 const msgFr = require('./msgFr');
 const { createStore } = require('./store');

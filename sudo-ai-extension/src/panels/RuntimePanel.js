@@ -26,21 +26,10 @@ function fmtUptime(totalSeconds) {
 }
 
 // Full model catalogue matching server.enterprise.py MODEL_CATALOGUE
-const MODEL_CATALOGUE = [
-    { id: 'Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF',        name: 'Qwen2.5 Coder 1.5B Q4',       sizeGb: 1.0,  ramGb: 1.5,  type: 'gguf', desc: '⭐ Recommandé — Code spécialisé, très léger',  recommended: true },
-    { id: 'bartowski/Qwen2.5-Coder-3B-Instruct-GGUF',      name: 'Qwen2.5 Coder 3B Q4',         sizeGb: 2.0,  ramGb: 3.0,  type: 'gguf', desc: 'Meilleure qualité code, 3GB RAM' },
-    { id: 'bartowski/phi-3-mini-4k-instruct-GGUF',          name: 'Phi-3 Mini 4K',               sizeGb: 2.2,  ramGb: 4.0,  type: 'gguf', desc: 'Microsoft Phi-3 Mini, rapide' },
-    { id: 'meta-llama/Llama-3.2-3B-Instruct',               name: 'Llama 3.2 3B',                sizeGb: 3.0,  ramGb: 4.0,  type: 'hf',   desc: 'Meta Llama 3.2 3B usage général' },
-    { id: 'bartowski/Qwen2.5-Coder-7B-Instruct-GGUF',       name: 'Qwen2.5 Coder 7B Q4',         sizeGb: 4.7,  ramGb: 5.5,  type: 'gguf', desc: 'Qwen 7B code — haute qualité' },
-    { id: 'bartowski/CodeLlama-7b-Instruct-GGUF',           name: 'CodeLlama 7B Instruct',        sizeGb: 3.8,  ramGb: 6.0,  type: 'gguf', desc: 'Meta CodeLlama 7B — refactoring' },
-    { id: 'bartowski/mistral-7b-instruct-v0.2-GGUF',        name: 'Mistral 7B v0.2',              sizeGb: 4.1,  ramGb: 6.0,  type: 'gguf', desc: 'Mistral 7B usage général' },
-    { id: 'bartowski/Meta-Llama-3.1-8B-Instruct-GGUF',      name: 'Llama 3.1 8B Instruct',        sizeGb: 4.9,  ramGb: 7.0,  type: 'gguf', desc: 'Meta Llama 3.1 8B — très polyvalent' },
-    { id: 'bartowski/deepseek-coder-v2-lite-instruct-GGUF',  name: 'DeepSeek Coder V2 Lite',       sizeGb: 8.0,  ramGb: 9.0,  type: 'gguf', desc: 'DeepSeek Coder V2 — top code completion' },
-    { id: 'bartowski/Meta-Llama-3.1-13B-Instruct-GGUF',     name: 'Llama 3.1 13B Instruct',       sizeGb: 7.9,  ramGb: 10.0, type: 'gguf', desc: 'Meta Llama 3.1 13B — puissant' },
-    { id: 'bartowski/CodeLlama-13b-Instruct-GGUF',           name: 'CodeLlama 13B Instruct',       sizeGb: 7.3,  ramGb: 10.0, type: 'gguf', desc: 'Meta CodeLlama 13B — meilleur code CPU' },
-    { id: 'bartowski/Qwen2.5-Coder-14B-Instruct-GGUF',       name: 'Qwen2.5 Coder 14B Q4',        sizeGb: 9.0,  ramGb: 10.0, type: 'gguf', desc: 'Qwen 14B code — top tier' },
-    { id: 'mistralai/Mistral-7B-Instruct-v0.2',              name: 'Mistral 7B v0.2 (HF)',         sizeGb: 14.0, ramGb: 16.0, type: 'hf',   desc: 'Mistral HF format — 16GB RAM nécessaire' },
-];
+// P74-14 : UNE SEULE source (models-manifest.json), via l artefact genere
+// par scripts/ci/gen-model-catalog.js. Chaque entree porte sa licence et son
+// editeur ; un modele non verifie ou non commercial n est PAS proposable.
+const MODEL_CATALOGUE = require('../models/catalog.generated');
 
 class RuntimePanel {
     static currentPanel = undefined;
@@ -149,7 +138,10 @@ class RuntimePanel {
                 size_gb: m.sizeGb,
                 ram_gb:  m.ramGb,
                 downloaded: false,
-                can_load: freeGb >= (m.ramGb * RAM_MARGIN_OFFLINE),
+                // P74-14 : RAM non mesuree => non chargeable (on ne devine pas),
+                // et un modele dont la licence interdit l usage n est pas propose.
+                can_load: m.selectable !== false && Number.isFinite(m.ramGb)
+                    ? freeGb >= (m.ramGb * RAM_MARGIN_OFFLINE) : false,
                 currently_loaded: false,
             }));
         }

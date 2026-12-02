@@ -33,9 +33,9 @@
     "viewsContainers": {
       "activitybar": [
         {
-   "id": "sudo-studio",
-   "title": "Sudo Studio",
-   "icon": "resources/sudo-robot.svg"
+          "id": "sudo-studio",
+          "title": "Sudo Studio",
+          "icon": "resources/sudo-robot.svg"
         }
       ]
     },
@@ -397,6 +397,10 @@
         "title": "Réinitialiser la disposition",
         "category": "Sudo",
         "icon": "$(layout)"
+      },
+      {
+        "command": "sudoStudio.toggleSealedMode",
+        "title": "Sudo Studio : activer/desactiver le mode etanche strict"
       }
     ],
     "menus": {

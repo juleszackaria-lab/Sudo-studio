@@ -517,6 +517,14 @@ class SecurityPanel {
     }
 
     async _importAdvisories() {
+        // P74-7 : import signe desactive tant qu'aucune cle publique de
+        // production n'est embarquee. On le DIT, on ne tente rien.
+        const disabled = advisorySig.importDisabledReason();
+        if (disabled) {
+            try { appendAudit('SECURITY_IMPORT_ADVISORIES', 'disabled: no production public key', { result: 'skipped', verified: false }); } catch (_) {}
+            vscode.window.showWarningMessage(disabled);
+            return;
+        }
         try {
             const uris = await vscode.window.showOpenDialog({ canSelectFiles: true, canSelectMany: false, filters: { 'JSON': ['json'] } });
             if (!uris || !uris.length) return;

@@ -17,7 +17,28 @@ const crypto = require('crypto');
 // Dedicated advisory public key (Ed25519, SPKI DER base64). Set by the
 // maintainer's keygen; placeholder until the first real key is embedded.
 const ADVISORY_KEY_ID = 'sudo-advisory-1';
-const ADVISORY_PUBLIC_KEY_SPKI_B64 = 'PENDING-MAINTAINER-KEYGEN';
+// P74-7 : la cle publique de PRODUCTION n'est pas encore embarquee. Tant que
+// cette valeur vaut le remplissage ci-dessous, l'import signe est DESACTIVE et
+// l'interface le dit. Procedure de generation : docs/p74/cle-avis.md.
+const ADVISORY_PUBLIC_KEY_PLACEHOLDER = 'PENDING-MAINTAINER-KEYGEN';
+const ADVISORY_PUBLIC_KEY_SPKI_B64 = ADVISORY_PUBLIC_KEY_PLACEHOLDER;
+
+/** Vrai quand une vraie cle publique est embarquee (donc import possible). */
+function publicKeyConfigured() {
+    if (!ADVISORY_PUBLIC_KEY_SPKI_B64 || ADVISORY_PUBLIC_KEY_SPKI_B64 === ADVISORY_PUBLIC_KEY_PLACEHOLDER) return false;
+    try {
+        const pem = Buffer.from(ADVISORY_PUBLIC_KEY_SPKI_B64, 'base64');
+        const key = crypto.createPublicKey({ key: pem, format: 'der', type: 'spki' });
+        return key.asymmetricKeyType === 'ed25519';
+    } catch (_) { return false; }
+}
+
+/** Raison lisible quand l'import est refuse (null quand il est possible). */
+function importDisabledReason() {
+    if (publicKeyConfigured()) return null;
+    return 'Import d avis signes DESACTIVE dans cette version : aucune cle publique de production ' +
+        'n est embarquee (valeur de remplissage). Cette fonction ne pretend pas marcher.';
+}
 
 const SIG_ALG = 'ed25519';
 
@@ -82,6 +103,11 @@ function verifyPackage(pkg, opts) {
 // current: { generatedAt } | null. opts forwarded to verifyPackage
 // (tests / key rotation). Returns { ok, reason }.
 function assertImportable(pkg, current, opts) {
+    // P74-7 : sans cle publique de production, AUCUN paquet n'est importable.
+    // On refuse explicitement au lieu de laisser croire que l'import existe.
+    if (!publicKeyConfigured() && !(opts && opts.publicKeySpkiB64)) {
+        return { ok: false, code: 'import_disabled', reason: importDisabledReason() };
+    }
     const v = verifyPackage(pkg, opts);
     if (!v.ok) return v;
     const next = parseDateOnly(pkg.generatedAt);
@@ -95,6 +121,7 @@ function assertImportable(pkg, current, opts) {
 
 module.exports = {
     ADVISORY_KEY_ID, ADVISORY_PUBLIC_KEY_SPKI_B64, SIG_ALG,
+    publicKeyConfigured, importDisabledReason,
     stableStringify, canonicalPayload, parseDateOnly, shapeOk,
     verifyPackage, assertImportable,
 };

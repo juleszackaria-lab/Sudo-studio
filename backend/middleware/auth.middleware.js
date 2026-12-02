@@ -6,10 +6,21 @@
 
 const jwt = require('jsonwebtoken');
 const logger = require('../utils/logger');
+const installSecret = require('../utils/installSecret');
 
-// Secret key for JWT (in production, use env variable)
-const JWT_SECRET = process.env.JWT_SECRET || 'sudo-studio-local-dev-secret-2024';
-const TOKEN_EXPIRY = '7d'; // 7 days for local development
+// P74-8 : PLUS AUCUN SECRET PUBLIE. La graine de signature est propre a
+// l'installation (fichier local, cree au premier demarrage). L'ancienne
+// constante 'sudo-studio-local-dev-secret-2024' etait dans le code livre :
+// n'importe quel programme local pouvait forger un jeton valide.
+const JWT_SECRET = process.env.JWT_SECRET || installSecret.secret();
+const TOKEN_EXPIRY = '12h';
+
+// Le contournement "pas de jeton" n'existe QUE si on le demande explicitement
+// (tests automatises). Le produit ne le pose jamais : start.bat met
+// NODE_ENV=production, donc verifyToken exige un jeton.
+function insecureDevAuth() {
+  return process.env.SUDO_ALLOW_INSECURE_AUTH === '1' && process.env.NODE_ENV !== 'production';
+}
 
 /**
  * Generate a development token for local use
@@ -31,14 +42,24 @@ function generateDevToken(username = 'local-user') {
 function verifyToken(req, res, next) {
   try {
     const authHeader = req.headers.authorization;
-    
-    // Allow requests without auth in local development mode
-    if (process.env.NODE_ENV !== 'production' && !authHeader) {
-      logger.warn('No auth token provided - allowing in dev mode');
-      req.user = { username: 'local-dev', role: 'developer' };
+
+    // P74-8 : le jeton d'API LOCAL de l'installation (fichier 0600, meme
+    // machine) est accepte tel quel : c'est ce que l'extension lit. Il ne
+    // circule jamais hors du poste et n'est jamais livre avec le produit.
+    if (authHeader) {
+      const raw = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : authHeader;
+      if (installSecret.matchesLocalToken(raw)) {
+        req.user = { username: 'local-user', role: 'admin', local: true };
+        return next();
+      }
+    }
+
+    if (insecureDevAuth() && !authHeader) {
+      logger.warn('No auth token provided - allowing because SUDO_ALLOW_INSECURE_AUTH=1 (tests only)');
+      req.user = { username: 'local-dev', role: 'developer', insecure: true };
       return next();
     }
-    
+
     if (!authHeader) {
       return res.status(401).json({ 
         error: 'No authorization token provided',
@@ -66,19 +87,13 @@ function verifyToken(req, res, next) {
     }
     
     if (error.name === 'JsonWebTokenError') {
-      // Demote to debug in dev mode — malformed tokens are expected during local development
-      if (process.env.NODE_ENV !== 'production') {
-        logger.debug('Invalid token provided (dev mode — allowing through)', { error: error.message });
-      } else {
-        logger.warn('Invalid token provided', { error: error.message });
-      }
-      
-      // In development, allow requests with invalid tokens
-      if (process.env.NODE_ENV !== 'production') {
-        req.user = { username: 'local-dev', role: 'developer' };
+      // P74-8 : un jeton INVALIDE n'ouvre plus rien, meme en developpement.
+      // Seul SUDO_ALLOW_INSECURE_AUTH=1 (tests) le permet.
+      logger.warn('Invalid token provided', { error: error.message });
+      if (insecureDevAuth()) {
+        req.user = { username: 'local-dev', role: 'developer', insecure: true };
         return next();
       }
-      
       return res.status(401).json({ 
         error: 'Invalid token',
         hint: 'Please login again'

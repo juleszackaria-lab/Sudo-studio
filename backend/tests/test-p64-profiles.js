@@ -3,7 +3,8 @@
  *
  * Verifie, sans reseau ni modele :
  *   - le manifeste est complet et ses ids sont uniques ;
- *   - le profil "global" est le catalogue ACTUEL (13 modeles, rien ne change) ;
+ *   - le profil "global" est le catalogue ACTUEL (12 modeles depuis P74 : le
+ *     modele sous licence de recherche a ete retire, cf. P74-14) ;
  *   - "us" ne contient que des editeurs americains ;
  *   - "eu" ne contient que des editeurs de l Union europeenne ;
  *   - "neutre" ne contient que des licences permissives a usage commercial ;
@@ -35,7 +36,10 @@ function check(name, cond, detail) {
 const raw = JSON.parse(fs.readFileSync(MANIFEST, 'utf8'));
 const models = raw.models;
 
-check('manifeste : 13 modeles du catalogue', models.length === 13, models.length);
+check('manifeste : 12 modeles du catalogue (P74 : 3B licence de recherche retire)',
+  models.length === 12, models.length);
+check('manifeste : le modele 3B a licence de recherche est absent',
+  !models.some((m) => String(m.id || m.name || '').indexOf('Qwen2.5-Coder-3B') !== -1));
 check('manifeste : ids uniques', new Set(models.map((m) => m.id)).size === models.length, models.map((m) => m.id));
 check('manifeste : chaque modele a editeur et pays', models.every((m) => m.publisher && m.country),
   models.filter((m) => !m.publisher || !m.country).map((m) => m.id));
@@ -56,7 +60,7 @@ function build(profile) {
 }
 
 const g = build('global');
-check('profil global = catalogue actuel (13)', g.cat.count === 13, g.cat.count);
+check('profil global = catalogue actuel (12)', g.cat.count === 12, g.cat.count);
 check('profil global : le modele par defaut est conserve',
   g.cat.models.some((m) => m.default === true && m.id === 'Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF'),
   g.cat.models.filter((m) => m.default).map((m) => m.id));

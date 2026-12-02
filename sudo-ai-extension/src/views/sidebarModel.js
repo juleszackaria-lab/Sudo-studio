@@ -80,6 +80,8 @@ const GROUPS = [
             { label: 'Central Management', command: 'sudoStudio.openCentralMgmtPanel', icon: 'organization' },
             { label: 'Audit Log', command: 'sudoStudio.openAuditLog', icon: 'history' },
             { label: 'License Management', command: 'sudoStudio.openLicensePanel', icon: 'key' },
+            // P74-16 : bascule du mode etanche strict (badge dans la barre d'etat)
+            { label: 'Strict Sealed Mode', command: 'sudoStudio.toggleSealedMode', icon: 'shield' },
         ],
     },
     {

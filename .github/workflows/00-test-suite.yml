@@ -160,6 +160,23 @@ jobs:
         working-directory: backend
         run: node tests/test-p73-panel.js
 
+      # P74 : controles RAPIDES (aucun acces reseau, aucune installation).
+      # Ensemble mesure localement : 1,2 s + 1,5 s + 0,6 s = 3,3 s.
+      - name: P74 catalogue de modeles, une seule source (12 checks)
+        run: node scripts/ci/gen-model-catalog.js --check
+
+      - name: P74 catalogue, licences, modeles retires, THIRD_PARTY_NOTICES (12 checks)
+        working-directory: backend
+        run: node tests/test-p74-catalog.js
+
+      - name: P74 comptes et authentification (15 checks, serveur reel)
+        working-directory: backend
+        run: node tests/test-p74-auth.js
+
+      - name: P74 mode etanche strict (17 checks, dont controle negatif)
+        working-directory: backend
+        run: node tests/test-p74-sealed.js
+
   p72-product-acceptance:
     name: P72 - acceptation T1..T13 (AgentServer, env vierge)
     runs-on: ubuntu-22.04

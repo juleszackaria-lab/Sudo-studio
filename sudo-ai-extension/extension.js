@@ -165,6 +165,9 @@ async function activate(ctx) {
         // P4: dedicated Agent status-bar button (synchronous)
         setupAgentBar(ctx);
 
+        // P74-16 : badge du mode etanche strict (lu sur le backend)
+        setupSealedBar(ctx);
+
         // NON-BLOCKING: Connect to backend after 5s delay
         // Longer delay (5s instead of 2s) to avoid "Extension host did not start"
         // VSCode warning. start.bat already launched backend.exe and runtime.exe.
@@ -330,6 +333,9 @@ function registerCommands() {
 
         // P29(e): build info
         ['sudoStudio.showBuildInfo',         showBuildInfo],
+        // P74-16 : bascule du mode etanche strict (Administration > Politiques
+        // a la meme fonction cote backend : POST /api/policies)
+        ['sudoStudio.toggleSealedMode',      toggleSealedMode],
         ['sudoStudio.resetLayout',           resetLayout],
     ];
     
@@ -776,6 +782,86 @@ function setupAgentBar(ctx) {
     if (agentBarTimer) { try { clearInterval(agentBarTimer); } catch (_) {} }
     agentBarTimer = setInterval(() => { try { refreshAgentBar(); } catch (_) {} }, 5000);
     refreshAgentBar();
+}
+
+// ---------------------------------------------------------------- P74-16
+// Mode etanche strict : badge permanent + bascule. L'etat de reference est
+// celui du backend (POST/GET /api/policies), jamais un reglage local qui
+// pourrait mentir sur ce que le moteur fait reellement.
+let sealedBarItem = null;
+let sealedTimer = null;
+
+async function fetchSealedStatus() {
+    const httpMod = require('http');
+    return new Promise((resolve) => {
+        const req = httpMod.get('http://127.0.0.1:5000/api/policies/status', { timeout: 2500 }, (res) => {
+            let b = '';
+            res.on('data', (c) => (b += c));
+            res.on('end', () => { try { resolve(JSON.parse(b)); } catch (_) { resolve(null); } });
+        });
+        req.on('error', () => resolve(null));
+        req.on('timeout', () => { try { req.destroy(); } catch (_) {} resolve(null); });
+    });
+}
+
+async function refreshSealedBar() {
+    if (!sealedBarItem) return null;
+    const st = await fetchSealedStatus();
+    if (!st) {
+        sealedBarItem.text = '$(shield) Etanche: inconnu';
+        sealedBarItem.tooltip = 'Backend injoignable : etat du mode etanche non lisible';
+        return null;
+    }
+    if (st.sealed_mode) {
+        sealedBarItem.text = '$(shield) Etanche: ON (' + (st.blocked_count || 0) + ')';
+        sealedBarItem.tooltip = 'MODE ETANCHE STRICT ACTIF : toute connexion hors 127.0.0.1 est refusee.\n' +
+            'Blocages : ' + (st.blocked_count || 0) + '\nJournal : ' + (st.audit_log || '') +
+            '\nCliquez pour desactiver (Administration > Politiques).';
+    } else {
+        sealedBarItem.text = '$(shield) Etanche: off';
+        sealedBarItem.tooltip = 'Mode etanche strict desactive : le produit peut joindre Internet.\n' +
+            'Blocages depuis le demarrage : ' + (st.blocked_count || 0) + '\nCliquez pour activer.';
+    }
+    return st;
+}
+
+function setupSealedBar(ctx) {
+    sealedBarItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 99);
+    sealedBarItem.command = 'sudoStudio.toggleSealedMode';
+    sealedBarItem.text = '$(shield) Etanche: ...';
+    sealedBarItem.tooltip = 'Mode etanche strict (Sudo Studio)';
+    sealedBarItem.show();
+    ctx.subscriptions.push(sealedBarItem);
+    if (sealedTimer) { try { clearInterval(sealedTimer); } catch (_) {} }
+    sealedTimer = setInterval(() => { refreshSealedBar().catch(() => {}); }, 5000);
+    refreshSealedBar().catch(() => {});
+}
+
+async function toggleSealedMode() {
+    const cur = await fetchSealedStatus();
+    if (!cur) {
+        vscode.window.showErrorMessage('Mode etanche : backend injoignable sur 127.0.0.1:5000, ' +
+            'etat non modifie (aucune valeur affichee au hasard).');
+        return;
+    }
+    const target = !cur.sealed_mode;
+    const body = JSON.stringify({ sealed_mode: target, reason: 'bascule interface' });
+    const ok = await new Promise((resolve) => {
+        const httpMod = require('http');
+        const req = httpMod.request({
+            host: '127.0.0.1', port: 5000, path: '/api/policies', method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) },
+            timeout: 4000,
+        }, (res) => { res.on('data', () => {}); res.on('end', () => resolve(res.statusCode === 200)); });
+        req.on('error', () => resolve(false));
+        req.on('timeout', () => { try { req.destroy(); } catch (_) {} resolve(false); });
+        req.write(body); req.end();
+    });
+    if (!ok) { vscode.window.showErrorMessage('Mode etanche : le backend a refuse le changement.'); return; }
+    await refreshSealedBar();
+    vscode.window.showInformationMessage(target
+        ? 'Mode etanche strict ACTIVE : plus aucune connexion hors 127.0.0.1.'
+        : 'Mode etanche strict desactive : le produit peut de nouveau joindre Internet.');
 }
 
 function setupStatusBar(ctx) {

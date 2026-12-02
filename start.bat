@@ -26,6 +26,10 @@ set "SUDO_STUDIO_LOGS=%LOGS%"
 set "SSDATA=%LOCALAPPDATA%\SudoStudio"
 :: P35(c)+P31(a): true install root for children (AgentServer env-first).
 set "SUDO_STUDIO_ROOT=%ROOT%"
+:: P74-8 : le produit tourne en mode PRODUCTION. Sans cela le backend
+:: acceptait des appels sans jeton et delivrait un jeton sans identifiants.
+set "NODE_ENV=production"
+set "SUDO_PRODUCT=1"
 set "BACKEND_PORT=5000"
 set "RUNTIME_PORT=6000"
 set "EXT=%ROOT%extensions\sudo-ai"

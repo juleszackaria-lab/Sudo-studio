@@ -19,6 +19,33 @@ const execPromise = promisify(exec);
  */
 
 // Modèles HuggingFace supportés par le runtime
+// P74-14 : catalogue unique. La liste ci-dessous n'est plus la reference :
+// la source est models-manifest.json, via l artefact genere
+// (sudo-ai-extension/src/models/catalog.generated.js) que l interface utilise
+// aussi. Les deux ne peuvent donc plus diverger (13 vs 6 avant P74).
+let CATALOG = [];
+try {
+  CATALOG = require(path.join(__dirname, '..', '..', 'sudo-ai-extension', 'src', 'models', 'catalog.generated.js'));
+} catch (e) {
+  CATALOG = [];
+}
+
+router.get('/api/models/catalog', (req, res) => {
+  res.json({
+    source: 'models-manifest.json',
+    count: CATALOG.length,
+    selectable: CATALOG.filter((m) => m.selectable !== false).length,
+    models: CATALOG.map((m) => ({
+      id: m.id, name: m.name, publisher: m.publisher, license: m.license,
+      license_url: m.licenseUrl, commercial_use: m.commercialUse,
+      size_gb: m.sizeGb, ram_gb: m.ramGb, ram_note: m.ramNote,
+      file: m.file, recommended: m.recommended === true,
+      selectable: m.selectable !== false, blocked_reason: m.blockedReason || null,
+      obligations: m.obligations || null,
+    })),
+  });
+});
+
 const AVAILABLE_MODELS = {
   'TinyLlama/TinyLlama-1.1B-Chat-v1.0': {
     id: 'TinyLlama/TinyLlama-1.1B-Chat-v1.0',
