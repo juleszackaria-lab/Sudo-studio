@@ -30,12 +30,29 @@ function resolveHome(opts) {
   try { return os.homedir(); } catch (_) { return process.cwd(); }
 }
 
+function productionLogsRoot() {
+  const env = process.env;
+  if (process.platform === 'win32') {
+    const local = env.LOCALAPPDATA || path.join(resolveHome({}), 'AppData', 'Local');
+    return path.join(local, 'SudoStudio');
+  }
+  const xdg = env.XDG_DATA_HOME || path.join(resolveHome({}), '.local', 'share');
+  return path.join(xdg, 'SudoStudio');
+}
+
 function resolveLogsDir(opts) {
   opts = opts || {};
   if (opts.logsDir) return String(opts.logsDir);
   if (process.env.SUDO_STUDIO_LOGS) return String(process.env.SUDO_STUDIO_LOGS);
-  // P63-D: journaux hors projet, dans le dossier produit.
-  return path.join(require('./stateDir').agentHome({ home: resolveHome(opts) }), 'logs');
+  // P74-10 (cas d) : UN SEUL dossier de journaux par installation.
+  // Avant, l'agent ecrivait sous ...\SudoStudio\agent\logs alors que le
+  // runtime et le backend ecrivaient sous ...\SudoStudio\logs : le support
+  // cherchait agent.log au mauvais endroit et la fumee du paquet echouait.
+  // Desormais : <state>/logs pour TOUS les journaux ; l'etat par projet
+  // (sessions, checkpoints) reste sous <state>/agent/workspaces/<empreinte>/.
+  // Surcharge : SUDO_AGENT_LOGS_DIR (support / tests).
+  if (process.env.SUDO_AGENT_LOGS_DIR) return String(process.env.SUDO_AGENT_LOGS_DIR);
+  return path.join(productionLogsRoot(), 'logs');
 }
 
 function ensureDir(dir) {

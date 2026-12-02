@@ -173,6 +173,10 @@ jobs:
         working-directory: backend
         run: node tests/test-p74-auth.js
 
+      - name: P74 journaux dans un seul dossier (7 checks, cas d)
+        working-directory: backend
+        run: node tests/test-p74-logs.js
+
       - name: P74 mode etanche strict (17 checks, dont controle negatif)
         working-directory: backend
         run: node tests/test-p74-sealed.js

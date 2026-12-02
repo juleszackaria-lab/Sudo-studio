@@ -259,7 +259,7 @@ if (-not (Test-Path -LiteralPath $OutDir)) { New-Item -ItemType Directory -Path 
 $report = Join-Path $OutDir ('p73-banc-{0}.txt' -f $stamp)
 $serverJs = Join-Path $InstallDir 'sudo-agent\src\server.js'
 $env:SUDO_AGENT_HOME = Join-Path $env:LOCALAPPDATA 'SudoStudio\agent'
-$agentLog = Join-Path $env:SUDO_AGENT_HOME 'logs\agent.log'
+$agentLog = Join-Path $env:LOCALAPPDATA 'SudoStudio\logs\agent.log'  # P74-10 : un seul dossier de journaux
 
 Write-Host ''
 Write-Host 'SUDO STUDIO - P73 : banc des 16 phrases sur le paquet installe'

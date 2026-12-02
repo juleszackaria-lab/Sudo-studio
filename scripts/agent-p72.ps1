@@ -268,7 +268,7 @@ $serverJs = Join-Path $InstallDir 'sudo-agent\src\server.js'
 # les journaux dans son sous-dossier logs. On POSE SUDO_AGENT_HOME : le banc et
 # le moteur lisent alors le MEME chemin, au lieu de deux suppositions.
 $env:SUDO_AGENT_HOME = Join-Path $env:LOCALAPPDATA 'SudoStudio\agent'
-$agentLog = Join-Path $env:SUDO_AGENT_HOME 'logs\agent.log'
+$agentLog = Join-Path $env:LOCALAPPDATA 'SudoStudio\logs\agent.log'  # P74-10 : un seul dossier de journaux
 Write-Host ''
 Write-Host 'SUDO STUDIO - P72 : banc du mode agent sur le paquet installe'
 Write-Host ('  installation : {0}' -f $InstallDir)

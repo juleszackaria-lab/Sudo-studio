@@ -78,11 +78,11 @@ if (Test-Path -LiteralPath $serverJs) {
 $logsRoot = Join-Path $env:LOCALAPPDATA 'SudoStudio\logs'
 $agentHome = Join-Path $env:LOCALAPPDATA 'SudoStudio\agent'
 $env:SUDO_AGENT_HOME = $agentHome
-$agentLog = Join-Path $agentHome 'logs\agent.log'
-Add-Row 'E0.3' 'dossiers de journaux' 'INFO' ('produit=' + $logsRoot + ' | agent=' + $agentHome)
+$agentLog = Join-Path $logsRoot 'agent.log'  # P74-10 : un seul dossier de journaux
+Add-Row 'E0.3' 'dossiers de journaux' 'INFO' ('journaux=' + $logsRoot + ' | etat agent=' + $agentHome)
 
 $found = @()
-foreach ($d in @($logsRoot, (Join-Path $agentHome 'logs'), $InstallDir, (Join-Path $env:LOCALAPPDATA 'SudoStudio'))) {
+foreach ($d in @($logsRoot, $InstallDir, (Join-Path $env:LOCALAPPDATA 'SudoStudio'))) {
   if (Test-Path -LiteralPath $d) {
     Get-ChildItem -LiteralPath $d -Filter '*.log*' -File -Recurse -ErrorAction SilentlyContinue |
       ForEach-Object { $found += $_.FullName }
