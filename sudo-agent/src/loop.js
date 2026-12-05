@@ -485,6 +485,15 @@ async function runTurn(opts) {
       // P72 : l intention reconnue, telle qu elle sera ecrite au journal.
       const intention70 = (() => {
         try {
+          // E1-1 : " oui " / " je confirme la suppression de .git " sont des
+          // reponses a une suppression en attente : le journal doit dire
+          // "delete", et non "complex" (capacite reconnue par le moteur).
+          if (fr && fr.intention) return fr.intention;
+          // E1-1 : les capacites SANS cible (aide, annulation, reprise) viennent
+          // du registre : le journal doit les nommer, pas ecrire "complex".
+          const reg = require('./capabilityRegistry');
+          const tl = reg.matchTargetless(prompt);
+          if (tl) return tl;
           const pi = require('./p70/intent').parse(prompt);
           if (!pi) return 'inconnue';
           if (pi.kind === 'composed') return 'composee';
@@ -503,6 +512,7 @@ async function runTurn(opts) {
           // P72 : la ligne qui PROUVE le chemin rapide (intention + 0 appel modele).
           try {
             const resolu70 = status70 === 'TERMINE' ? 'ok' : (code70 || 'partiel');
+            void 0;
             log.info(p70timing.fastLine(extra70.intention || intention70, 0, t70, resolu70), { session: sessionId }, corr);
           } catch (_) {}
           try { log.info('outils du tour', { session: sessionId,
@@ -579,6 +589,9 @@ async function runTurn(opts) {
         for (const f of (facts && facts.deleted) || []) out.push({ tool: 'delete', target: f, ok: true, code: 'ok' });
         for (const f of (facts && facts.created) || []) out.push({ tool: 'write', target: f, ok: true, code: 'ok' });
         for (const f of (facts && facts.modified) || []) out.push({ tool: 'write', target: f, ok: true, code: 'ok' });
+        // E1-1 : une restauration n est pas une ecriture : le journal doit dire
+        // "restore", sinon "annule le run" ressemble a une modification.
+        for (const f of (facts && facts.restored) || []) out.push({ tool: 'restore', target: f, ok: true, code: 'ok' });
         return out;
       };
 

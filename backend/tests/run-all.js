@@ -38,6 +38,11 @@ const suites = fs.readdirSync(testsDir)
     .sort()
     .map((f) => ({ file: path.join(testsDir, f), cwd: testsDir }));
 
+// E1-1 : suite PURE (registre, intention, resolution, fonction de suppression
+// partagee, corbeille/annulation). Environ 0,2 s, aucun reseau, aucun modele :
+// elle est rejouee ici pour que le moteur de decision reste couvert par la CI.
+suites.push({ file: path.join(testsDir, 'test-e1-1.js'), cwd: testsDir });
+
 suites.push({ file: path.join(repoRoot, 'test-extension-complete.js'), cwd: repoRoot });
 
 if (process.env.SUDO_LIVE === '1') {

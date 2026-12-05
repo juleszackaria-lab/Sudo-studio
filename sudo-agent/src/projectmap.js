@@ -344,6 +344,21 @@ function formatNotFound(rel, hint) {
   if (hint) {
     s += ' ; fichiers proches : [' + (hint.close.length ? hint.close.join(', ') : '(aucun)') + ']';
     s += ' ; contenu du dossier parent : [' + (hint.parent.length ? hint.parent.join(', ') : '(vide)') + ']';
+    // E1-1 : le message doit dire QUOI FAIRE de different. Le cas observe en
+    // P74 : le modele demandait "github" alors que le dossier est ".github"
+    // et repartait en boucle sur des noms voisins.
+    const basenameSansPoint = String(rel || '').split('/').pop().replace(/^\.+/, '').toLowerCase();
+    const avecPoint = (hint.close || []).filter((c) => {
+      const b = String(c).split('/').pop().toLowerCase();
+      return b.replace(/^\.+/, '') === basenameSansPoint && b !== basenameSansPoint;
+    });
+    if (avecPoint.length === 1) {
+      s += ' ; ACTION : le nom exact sur le disque est "' + avecPoint[0] +
+        '" (le point initial fait partie du nom) -- rappelez l outil avec ce nom exact.';
+    } else if ((hint.close || []).length) {
+      s += ' ; ACTION : rappelez l outil avec un des noms exacts ci-dessus (copie-colle), ' +
+        'sans en inventer un nouveau.';
+    }
   }
   return s;
 }

@@ -21,6 +21,9 @@ const paths = require('./paths');
 const ops = require('./ops');
 const verified = require('./verified');
 const timing = require('./timing');
+// E1-1 : le registre des capacites est la source unique de ce que le moteur sait
+// faire ; " que sais-tu faire ? " est genere depuis lui.
+const registry = require('../capabilityRegistry');
 
 const MAX_READ_BYTES = 60000;
 const MAX_LIST = 200;
@@ -31,7 +34,23 @@ const MAX_LIST = 200;
 const PENDING = new Map();
 const PENDING_REST = new Map();   // sous-taches qui restent apres une approbation
 const LAST_CKPT = new Map();
-const CONFIRM_RE = /^\s*(oui|ok|d'accord|daccord|vas[- ]?y|go|confirme|je confirme|yes|confirm|supprime)\b/i;
+// E1-1 : un run peut supprimer PLUSIEURS cibles ("supprime .github, puis docs").
+// "annule le run" doit restaurer l arborescence a l identique, donc TOUS les
+// points de retour du run, du plus recent au plus ancien.
+const RUN_CKPTS = new Map();   // sid -> [{ dir, manifest, rel }]
+function rememberCkpt(sid, dir, manifest) {
+  if (!dir || !manifest) return;
+  const cur = RUN_CKPTS.get(sid) || [];
+  cur.push({ dir, manifest, rel: manifest.rel });
+  RUN_CKPTS.set(sid, cur);
+  LAST_CKPT.set(sid, { dir, manifest });
+}
+const PROTECT_CONFIRM_RE = /\b(je confirme|confirme la suppression|je confirme la suppression)\b/i;
+// E1-1 : une CONFIRMATION est un mot SEUL ("oui", "ok", "supprime"...). Avant,
+// "supprime .git" etait pris pour la confirmation de la suppression precedente :
+// le moteur re-supprimait la cible precedente ("Rien a supprimer : docs") au lieu
+// de traiter la nouvelle demande.
+const CONFIRM_RE = /^\s*(oui|ok|d'accord|daccord|vas[- ]?y|go|confirme|je confirme|yes|confirm|supprime)[\s.!,]*$/i;
 const CANCEL_RE = /^\s*(non|annule|cancel|stop|abandonne)\b/i;
 const UNDO_RE = /\b(annule le run|annuler le run|undo|restaure|restaurer)\b/i;
 
@@ -137,35 +156,82 @@ function tryHandle(input) {
   const prompt = String(input.prompt || '');
   const sid = input.sessionId || 'session';
 
+  // E1-1 : capacites SANS cible (aide, annulation, reprise). Reconnues par le
+  // registre, traitees ici, 0 appel modele.
+  const tless = registry.matchTargetless(prompt);
+  if (tless === 'help') {
+    return report('TERMINE', registry.helpText(), { capability: 'help', timing: t.finish(), modelCalls: 0 });
+  }
+  if (tless === 'resume') {
+    const last = LAST_CKPT.get(sid);
+    return report('TERMINE',
+      last
+        ? 'Reprise : le dernier point de retour connu est "' + (last.manifest && last.manifest.rel) +
+          '". Dites "annule le run" pour le restaurer, ou donnez la prochaine operation.'
+        : 'Rien a reprendre : aucun run interrompu ni point de retour pour cette session.',
+      { capability: 'resume' });
+  }
+
   // P70-B7 : "annule le run" restaure la derniere cible supprimee.
   if (UNDO_RE.test(prompt)) {
+    const pile = (RUN_CKPTS.get(sid) || []).slice();
     const last = LAST_CKPT.get(sid);
-    if (!last) return report('ECHEC', 'Aucun point de retour pour cette session : rien a annuler.');
-    try {
-      const r = ops.restore(last.dir);
-      return report(r.ok ? 'TERMINE' : 'ECHEC',
-        r.ok ? 'Annule : "' + r.rel + '" est de retour sur le disque (verifie).'
-             : 'ECHEC : "' + r.rel + '" n\'a pas ete restaure.', { facts: { deleted: [], created: [r.rel], modified: [] } });
-    } catch (e) {
-      return report('ECHEC', 'Restauration impossible : ' + String(e.message || e).slice(0, 160));
+    if (!pile.length && !last) return report('ECHEC', 'Aucun point de retour pour cette session : rien a annuler.');
+    const cibles = pile.length ? pile : [{ dir: last.dir, manifest: last.manifest }];
+    const faits = [];
+    const echecs = [];
+    // Du plus recent au plus ancien : on remet l arborescence dans son etat d avant.
+    for (let i = cibles.length - 1; i >= 0; i -= 1) {
+      try {
+        const r = ops.restore(cibles[i].dir);
+        if (r.ok) faits.push(r.rel); else echecs.push(r.rel);
+      } catch (e) {
+        echecs.push(String((cibles[i].manifest && cibles[i].manifest.rel) || '?'));
+      }
     }
+    RUN_CKPTS.delete(sid);
+    LAST_CKPT.delete(sid);
+    const liste = faits.length ? ('"' + faits.join('", "') + '"') : 'aucune cible';
+    return report(echecs.length ? 'PARTIEL' : 'TERMINE',
+      echecs.length
+        ? 'Restauration PARTIELLE : ' + faits.length + ' cible(s) restauree(s) (' + liste + '), ' +
+          echecs.length + ' en echec (' + echecs.join(', ') + '). Verifie sur le disque.'
+        : 'Annule : ' + faits.length + ' cible(s) restauree(s) (' + liste + ') et verifiee(s) sur le disque.',
+      { facts: { deleted: [], created: [], modified: [], restored: faits }, capability: 'undo' });
   }
 
   // P70-B7 : la reponse a l'approbation est traitee SANS modele.
   const pend = PENDING.get(sid);
+  // E1-1 : une cible PROTEGEE (.git, node_modules) exige une confirmation
+  // DISTINCTE de l approbation ordinaire : un "oui" ne suffit pas.
+  if (pend && pend.protected && PROTECT_CONFIRM_RE.test(prompt)) {
+    PENDING.delete(sid);
+    const r = ops.remove(pend.abs, pend.rel, { approve: true, confirmProtected: true,
+      cls: pend.cls, home: input.home || pend.home, sessionId: sid, root: pend.root });
+    rememberCkpt(sid, r.__dir, r.checkpoint);
+    return report(r.status, r.text, { facts: r.facts, checkpoint: r.checkpoint, plan: r.plan,
+      intention: 'delete' });
+  }
+  if (pend && pend.protected && CONFIRM_RE.test(prompt)) {
+    return report('EN_ATTENTE',
+      'Cible PROTEGEE : "' + pend.rel + '" ne se supprime pas sur un simple "oui". ' +
+      'Ecrivez "je confirme la suppression de ' + pend.rel + '" pour l autoriser, ou "non" pour annuler.',
+      { needsApproval: true, protected: true, plan: pend.plan, intention: 'delete' });
+  }
   if (pend && CONFIRM_RE.test(prompt)) {
     PENDING.delete(sid);
     const r = ops.remove(pend.abs, pend.rel, { approve: true, confirmProtected: true,
       cls: pend.cls, home: input.home || pend.home, sessionId: sid });
     // Le dossier du point de retour vient d'ops.remove : "annule le run" le restaure.
-    if (r.checkpoint && r.__dir) LAST_CKPT.set(sid, { dir: r.__dir, manifest: r.checkpoint });
+    rememberCkpt(sid, r.__dir, r.checkpoint);
     const rest = PENDING_REST.get(sid) || [];
     PENDING_REST.delete(sid);
     if (rest.length) {
       return report('PARTIEL', r.text + ' RESTE A TRAITER (le modele s en occupe) : ' + rest.join(' ; '),
-        { facts: r.facts, checkpoint: r.checkpoint, plan: r.plan, remaining: rest });
+        { facts: r.facts, checkpoint: r.checkpoint, plan: r.plan, remaining: rest, intention: 'delete' });
     }
-    return report(r.status, r.text, { facts: r.facts, checkpoint: r.checkpoint, plan: r.plan });
+    return report(r.status, r.text, { facts: r.facts, checkpoint: r.checkpoint, plan: r.plan,
+      intention: 'delete' });
   }
   if (pend && CANCEL_RE.test(prompt)) {
     PENDING.delete(sid);
@@ -307,16 +373,22 @@ function handleOne(step, input, t) {
       // L'operateur peut repondre (interface) : on lui pose la question par le
       // mecanisme d'approbation du moteur, pas par un second systeme. Aucun
       // appel modele, et l'operation n'est PAS executee ici.
-      return { handled: true, needsEngineApproval: true, status: 'EN_ATTENTE', modelCalls: 0,
+      // E1-1 : on memorise AUSSI l attente quand l interface peut repondre : la
+      // confirmation distincte d une cible protegee se fait par une PHRASE
+      // explicite au tour suivant, pas par un bouton "Approuver".
+      PENDING.set(sessionId, { abs: res.abs, rel: res.rel, plan: r.plan, cls: res.cls,
+        home: home, ts: Date.now(), root: root, protected: r.code === 'needs_protected_confirmation' });
+      return { handled: true, needsEngineApproval: true, status: 'EN_ATTENTE', modelCalls: 0, intention: 'delete',
         text: verified.resultLine('EN_ATTENTE', r.approval),
         request: { id: 'p70-' + sessionId + '-' + Date.now(), tool: 'delete',
           summary: r.approval, pattern: { text: res.rel } },
-        hold: { abs: res.abs, rel: res.rel, cls: res.cls, home: home, sessionId: sessionId, plan: r.plan },
+        hold: { abs: res.abs, rel: res.rel, cls: res.cls, home: home, sessionId: sessionId,
+          root: root, plan: r.plan, protected: r.code === 'needs_protected_confirmation' },
         plan: r.plan, protected: r.code === 'needs_protected_confirmation' };
     }
     if (r.code === 'needs_approval' || r.code === 'needs_protected_confirmation') {
       PENDING.set(sessionId, { abs: res.abs, rel: res.rel, plan: r.plan, cls: res.cls,
-        home: home, ts: Date.now() });
+        home: home, ts: Date.now(), root: root, protected: r.code === 'needs_protected_confirmation' });
       return report('EN_ATTENTE', r.approval + ' Repondez "oui" pour confirmer, "non" pour annuler.',
         { needsApproval: true, plan: r.plan, code: r.code,
           protected: r.code === 'needs_protected_confirmation' });
@@ -325,7 +397,7 @@ function handleOne(step, input, t) {
     // P72-T3 : le point de retour d'une suppression DIRECTE etait perdu (seul
     // le chemin "approbation puis oui" le memorisait) : "annule le run" ne
     // pouvait donc rien restaurer. On le memorise ici aussi.
-    if (r.checkpoint && r.__dir) LAST_CKPT.set(sessionId, { dir: r.__dir, manifest: r.checkpoint });
+    rememberCkpt(sessionId, r.__dir, r.checkpoint);
     return report(r.status, r.text, { facts: r.facts, checkpoint: r.checkpoint, plan: r.plan });
   }
 
@@ -349,9 +421,21 @@ function executeApproved(hold, input) {
   const t = timing.start();
   const sid = hold.sessionId || input.sessionId || 'session';
   try {
+    // E1-1 : une cible protegee ne part pas sur l approbation ordinaire.
+    if (hold.protected && hold.confirmProtected !== true) {
+      PENDING.set(sid, { abs: hold.abs, rel: hold.rel, cls: hold.cls, home: hold.home,
+        sessionId: sid, protected: true, root: hold.root });
+      const out = report('EN_ATTENTE',
+        'Cible PROTEGEE : "' + hold.rel + '" exige une confirmation distincte de l approbation. ' +
+        'Ecrivez "je confirme la suppression de ' + hold.rel + '" pour l autoriser, ou "non".',
+        { needsApproval: true, protected: true });
+      out.timing = t.finish();
+      return out;
+    }
+    PENDING.delete(sid);
     const r = ops.remove(hold.abs, hold.rel, { approve: true, confirmProtected: true,
       cls: hold.cls, home: hold.home || hold.abs, sessionId: sid, root: hold.root });
-    if (r.checkpoint && r.__dir) LAST_CKPT.set(sid, { dir: r.__dir, manifest: r.checkpoint });
+    rememberCkpt(sid, r.__dir, r.checkpoint);
     const rest = PENDING_REST.get(sid) || [];
     PENDING_REST.delete(sid);
     const text = rest.length
