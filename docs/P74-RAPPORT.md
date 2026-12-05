@@ -3,10 +3,9 @@
 Date : 2026-09-24 (horodatage GitHub des runs : 2026-12-02, horloge des runners).
 Branche : `main` uniquement. Aucun nouveau fichier de workflow.
 Commits P74 (tous sur `main`) :
-`2045a52` (cœur, 36 fichiers, +3253/−636) → `b1b0731` (fumée : vérification du
-manifeste replacée après le démarrage de l'agent) → `f84dc50` (cas d : un seul
-dossier de journaux) → **`59a73e7` (tête, manifeste lu depuis le dossier
-d'installation)**.
+`2045a52` (cœur, 36 fichiers, +3253/−636) → `b1b0731` (fumée) → `f84dc50`
+(journaux) → `59a73e7` → `215faa4` (découverte du manifeste) →
+**`acfce78` (tête : cause racine du manifeste illisible = BOM)**.
 Référence précédente : `d6ffb02` (P73).
 
 > **Trois défauts réels ont été trouvés par la construction du paquet**, donc
@@ -173,9 +172,24 @@ et fourni l'instrument qui tranchera sur le poste.
    **Corrigé** (`59a73e7`) : le manifeste est aussi cherché à la racine déduite
    du fichier (`<install>\sudo-agent\src\journal.js` → `<install>`).
 
-Ces trois points sont couverts par `backend/tests/test-p74-logs.js`
-(**9 checks, 0 échec**) dont un contrôle négatif « sans manifeste →
-`found=false`, jamais une valeur inventée ».
+3. **CAUSE RACINE des deux échecs précédents : `build-manifest.json` porte un
+   BOM.** Le fichier est écrit par PowerShell 5.1 avec
+   `Set-Content -Encoding UTF8`, qui ajoute un BOM UTF-8. `JSON.parse` refuse le
+   BOM et lève : le `try/catch` passait au candidat suivant, épuisait la liste
+   et l'agent annonçait « manifeste ABSENT » alors que le fichier **était**
+   présent (vérifié par la même fumée avec `ConvertFrom-Json`, qui tolère le
+   BOM). Le défaut existait depuis P72 et n'avait jamais été vu, faute de
+   paquet. **Corrigé** (`acfce78`) des deux côtés :
+   - lecture tolérante au BOM dans `sudo-agent/src/journal.js` et dans
+     `sudo-ai-extension/extension.js` ;
+   - écriture **UTF-8 sans BOM** dans `scripts/ci/build-manifest.ps1`
+     (`UTF8Encoding($false)`), pour que le défaut ne revienne pas.
+   Preuve : `test-p74-logs.js` — **12 checks, 0 échec**, dont « un manifeste
+   AVEC BOM est lu » et les contrôles négatifs « sans manifeste →
+   `found=false` ».
+
+Ces points sont couverts par `backend/tests/test-p74-logs.js`
+(**12 checks, 0 échec**).
 
 ### 2.6 Catalogue de modèles — une seule source (partie 5)
 
@@ -280,9 +294,28 @@ restent sur scripts PC / déclenchement manuel.
 
 ---
 
-## 7. Paquet
+## 7. Paquet officiel
 
-Voir §7.1 (rempli après le run de `sudo-studio-packager`).
+| Élément | Valeur mesurée |
+|---|---|
+| Chaîne | `sudo-studio-packager`, workflow `03-package.yml` (existant), déclenché à la main |
+| Run | **46983824140** — **succès**, 26,1 min, 4 jobs verts (build, fumée, captures, panneaux) |
+| Référence construite | **`acfce78`** (tête de `main` au moment du run) ; artefacts 01/02 : runs 46945584684 / 46945598092, acceptés par le garde-fou d'équivalence |
+| Installateur | `SudoStudio-Setup.exe` — **380 827 052 octets (363,2 Mo)** |
+| SHA256 de l'installateur | `89313958262af5ec2226be4cfb45615b53639cb77a99f3bc13fcce7e5728c8bb` |
+| SHA256 de l'artefact publié (zip) | `f8651cd83f1362e2eabd22e505465b3d83b1e2d8db52700537d465086eb6b675` (= empreinte annoncée par GitHub pour l'artefact 15663035351 : contrôle croisé) |
+| Manifeste lu **dans le paquet installé** | version 5.0.0, composants=5, `sha256 agent=1534200cd3b80c9d backend=12b76c55816b455a runtime=afb1c01b38e6426b` |
+| Fumée sur le paquet installé | **SUCCESS — 22 checks, 0 échec** (installateur silencieux, fichiers attendus, manifeste, marque, backend HTTP 200, runtime *healthy*, agent, manifeste affiché dans `agent.log`) |
+
+Quatre paquets ont été construits et **trois rejetés** parce que la fumée
+échouait : c'est le comportement voulu (on ne publie pas un paquet rouge). Les
+trois défauts trouvés par cette boucle sont décrits en §2.7 ; le dernier
+(BOM du manifeste) était présent depuis P72 et n'aurait jamais été vu sans
+construire le paquet.
+
+**Ce qui reste à faire sur le poste** : `scripts/verify-sale-ready.ps1` et
+`scripts/collect-and-verify-p74.ps1` sur **ce** paquet installé, pour les
+preuves « parties 1 à 4 » et l'étape 0.
 
 ---
 
@@ -325,4 +358,5 @@ Voir §7.1 (rempli après le run de `sudo-studio-packager`).
 | Docs acheteur + démo 5 min | **PROUVÉ ÉCRIT** (`docs/p74/GUIDE_ACHETEUR`) |
 | `verify-sale-ready.ps1` | **PROUVÉ ÉCRIT**, non exécuté |
 | Budget CI (+2 min max) | **PROUVÉ** (−1,1 min sur `00`) |
-| Paquet officiel sur la tête de `main` | voir §7.1 |
+| Paquet officiel sur la tête de `main` | **PROUVÉ** (run 46983824140, succès, 363,2 Mo, SHA256 complet, fumée 22/22) |
+| `verify-sale-ready.ps1` / `collect-and-verify-p74.ps1` exécutés sur ce paquet | **NON PROUVÉ ICI** (poste Windows requis) |
