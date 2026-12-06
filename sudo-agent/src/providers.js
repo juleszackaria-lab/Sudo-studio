@@ -313,8 +313,12 @@ function chatOnce(cfg, opts) {
             catch (_) { parseError = 'arguments JSON invalides'; }
             return { id: (c && c.id) || ('call-' + i), name: fn.name || '', argsText, args: parsed, parseError };
           });
+          // E2-3 : llama.cpp (et certains fournisseurs) renvoie un bloc
+          // "timings" (prompt_ms/predicted_ms). On le remonte TEL QUEL : le
+          // banc peut alors separer vitesse de LECTURE du prompt et vitesse de
+          // GENERATION sans rien estimer. Absent => null, jamais invente.
           resolve({ text: typeof msg.content === 'string' ? msg.content : '', toolCalls,
-            usage: data.usage || null, invalidCall });
+            usage: data.usage || null, timings: data.timings || null, invalidCall });
         });
       });
     } catch (e) { fail('provider_error', 'Erreur du fournisseur: ' + shortError(e)); return; }

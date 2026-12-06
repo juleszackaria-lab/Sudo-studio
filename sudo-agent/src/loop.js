@@ -2401,9 +2401,13 @@ async function toolsTurn(base, session, toolsCtx) {
   // P62-E1: une ligne de mesures par appel au modele (aucune estimation :
   // uniquement ce que le runtime renvoie). Alimente l analyse de vitesse
   // sans jamais inventer de chiffre.
-  const perf = { calls: 0, promptTokens: 0, genTokens: 0, genMs: 0, waitMs: 0 };
-  const notePerf = (usage, ms) => {
+  const perf = { calls: 0, promptTokens: 0, genTokens: 0, genMs: 0, waitMs: 0, promptMs: 0, promptTpsCum: 0 };
+  // E2-3 : quand le runtime annonce ses propres "timings" (llama.cpp), on
+  // journalise la vitesse de LECTURE du prompt separement de la GENERATION.
+  // Sans timings : 0 et "non annonce" (aucune estimation deguisee en mesure).
+  const notePerf = (usage, ms, timings) => {
     const u = usage || {};
+    const tm = timings || {};
     const pt = Number(u.prompt_tokens || u.promptTokens || 0);
     const ct = Number(u.completion_tokens || u.completionTokens || 0);
     perf.calls += 1;
@@ -2411,13 +2415,19 @@ async function toolsTurn(base, session, toolsCtx) {
     perf.genTokens += ct;
     perf.genMs += Math.max(0, ms || 0);
     const tps = (ct > 0 && ms > 0) ? Math.round((ct / (ms / 1000)) * 10) / 10 : 0;
-    journal('info', 'appel modele', { n: perf.calls, jetonsPrompt: pt, jetonsGeneres: ct, ms: Math.round(ms || 0), jetonsParSeconde: tps });
+    const promptMs = Number(tm.prompt_ms || 0);
+    const promptTps = Number(tm.prompt_per_second || 0);
+    if (promptMs > 0) perf.promptMs += promptMs;
+    if (promptTps > 0) perf.promptTpsCum += promptTps;
+    journal('info', 'appel modele', { n: perf.calls, jetonsPrompt: pt, jetonsGeneres: ct, ms: Math.round(ms || 0), jetonsParSeconde: tps,
+      msPrompt: promptMs > 0 ? Math.round(promptMs) : null,
+      jetonsParSecondePrompt: promptTps > 0 ? Math.round(promptTps * 10) / 10 : null });
   };
   const roundRaw = (toolsUsed) => {
     const t0r = Date.now();
     return chatOnce(provider, Object.assign({ model, messages: modelMessages(), tools: toolsUsed,
       onRequest: onReq }, chatOpts)).then((r) => {
-      notePerf(r && r.usage, Date.now() - t0r);
+      notePerf(r && r.usage, Date.now() - t0r, r && r.timings);
       return r;
     });
   };

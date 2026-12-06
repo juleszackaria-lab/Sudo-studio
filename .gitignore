@@ -75,3 +75,6 @@ license-keys/
 
 # E2-1 : profils de modele en DONNEES (le reste de data/ reste ignore)
 !sudo-agent/data/model-profiles.json
+
+# E2-3 : sorties du banc (jamais versionnees)
+bench-results/

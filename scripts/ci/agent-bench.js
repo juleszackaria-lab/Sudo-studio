@@ -60,40 +60,45 @@ const REAL_MODEL = (() => {
   return i !== -1 ? process.argv[i + 1] : '';
 })();
 const IS_REAL = !!REAL_URL;
+// E2-3 : le script PC mesure la RAM du processus runtime (il est le seul a
+// connaitre son PID) et la transmet ici. Absent => null, jamais invente.
+const RAM_ARG = (() => {
+  const i = process.argv.indexOf('--ram');
+  if (i === -1) return null;
+  const v = Number(process.argv[i + 1]);
+  return Number.isFinite(v) && v > 0 ? Math.round(v) : null;
+})();
 
 // ---------------------------------------------------------------------------
 // Projets d'essai (fixtures reelles sur disque)
 // ---------------------------------------------------------------------------
-const PROJETS = {
-  next: {
-    'package.json': JSON.stringify({
-      name: 'bench-next', version: '1.0.0', private: true,
-      scripts: { dev: 'next dev', build: 'next build', test: 'node --test' },
-      dependencies: { next: '14.2.0', react: '18.3.1', 'react-dom': '18.3.1' },
-    }, null, 2) + '\n',
-    'app/page.jsx': "export default function Page() {\n  return <main className=\"page\">Bonjour</main>;\n}\n",
-    'app/globals.css': ":root { --accent: #1f6feb; }\n.page { color: #111; }\n",
-    'components/Bouton.jsx': "export default function Bouton(props) {\n  return <button className=\"btn\">{props.label}</button>;\n}\n",
-    'lib/format.js': "function formatPrix(v) {\n  return v.toFixed(2) + ' EUR';\n}\nmodule.exports = { formatPrix };\n",
-    'README.md': '# bench-next\n\nPetit projet Next.js de banc d essai.\n',
-  },
-  flutter: {
-    'pubspec.yaml': 'name: bench_flutter\nenvironment:\n  sdk: ">=3.0.0 <4.0.0"\ndependencies:\n  flutter:\n    sdk: flutter\n',
-    'lib/main.dart': "import 'package:flutter/material.dart';\nvoid main() => runApp(const App());\nclass App extends StatelessWidget {\n  const App({super.key});\n  @override\n  Widget build(BuildContext context) {\n    return const MaterialApp(home: Home());\n  }\n}\nclass Home extends StatelessWidget {\n  const Home({super.key});\n  @override\n  Widget build(BuildContext context) {\n    return const Scaffold(body: Center(child: Text('Bonjour')));\n  }\n}\n",
-    'lib/theme.dart': "const Color accent = Color(0xFF1F6FEB);\n",
-    'test/widget_test.dart': "import 'package:flutter_test/flutter_test.dart';\nimport 'package:bench_flutter/main.dart';\nvoid main() {\n  testWidgets('affiche Bonjour', (tester) async {\n    await tester.pumpWidget(const App());\n    expect(find.text('Bonjour'), findsOneWidget);\n  });\n}\n",
-    'README.md': '# bench_flutter\n\nProjet Flutter de banc d essai.\n',
-  },
-  python: {
-    'requirements.txt': 'pyyaml==6.0.1\n',
-    'app/__init__.py': '',
-    'app/calc.py': "def somme(a, b):\n    return a + b\n\n\ndef moyenne(valeurs):\n    return sum(valeurs) / len(valeurs)\n",
-    'app/utils.py': "def normaliser(texte):\n    return texte.strip().lower()\n",
-    'tests/__init__.py': '',
-    'tests/test_calc.py': "import unittest\n\nfrom app.calc import moyenne, somme\n\n\nclass TestCalc(unittest.TestCase):\n    def test_somme(self):\n        self.assertEqual(somme(2, 298), 300)\n\n    def test_moyenne(self):\n        self.assertEqual(moyenne([2, 4]), 3)\n\n\nif __name__ == '__main__':\n    unittest.main()\n",
-    'README.md': '# bench-python\n\nProjet Python de banc d essai.\n',
-  },
-};
+// E2-3 : les projets d'essai sont des FIXTURES DU DEPOT (bench/fixtures/).
+// Une seule source de verite : ce que le banc copie est exactement ce qui est
+// versionne, relisible et modifiable sans toucher au code du banc.
+const FIXTURES_DIR = path.join(__dirname, '..', '..', 'bench', 'fixtures');
+const PROJET_DIRS = { next: 'nextjs', flutter: 'flutter', python: 'python' };
+function lireFixture(dir) {
+  const base = path.join(FIXTURES_DIR, dir);
+  const out = {};
+  if (!fs.existsSync(base)) return out;
+  const walk = (rel) => {
+    for (const e of fs.readdirSync(path.join(base, rel), { withFileTypes: true })) {
+      const r = rel ? rel + '/' + e.name : e.name;
+      if (e.isDirectory()) walk(r);
+      else out[r] = fs.readFileSync(path.join(base, r), 'utf8');
+    }
+  };
+  walk('');
+  return out;
+}
+const PROJETS = {};
+for (const cle of Object.keys(PROJET_DIRS)) PROJETS[cle] = lireFixture(PROJET_DIRS[cle]);
+for (const cle of Object.keys(PROJETS)) {
+  if (!Object.keys(PROJETS[cle]).length) {
+    console.error('FIXTURE MANQUANTE : bench/fixtures/' + PROJET_DIRS[cle]);
+    process.exit(1);
+  }
+}
 
 // Verifications automatiques reutilisables -----------------------------------
 function vFile(w, rel) {
@@ -386,6 +391,49 @@ function gitInit(dir) {
   } catch (_) { return false; }
 }
 
+// ---------------------------------------------------------------------------
+// E2-3 : mesures par tache, lues dans le JOURNAL du moteur
+// ---------------------------------------------------------------------------
+// Le moteur ecrit une ligne "appel modele" par appel, avec ce que le runtime
+// ANNONCE (usage + timings). Aucune valeur n'est estimee ici : un champ absent
+// reste absent (null), jamais zero deguise en mesure.
+// Le journal du moteur (une ligne par appel modele) est la SEULE source des
+// mesures de jetons. Il etait lu par un readJournalDir() qui n'existait pas :
+// le mode REEL levait "readJournalDir is not defined" sur chaque tache et
+// affichait donc 0 % pour une mauvaise raison (banc casse, pas modele muet).
+function readJournalDir(logsDir) {
+  try {
+    const f = path.join(logsDir, 'agent.log');
+    return fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : '';
+  } catch (_) { return ''; }
+}
+
+function champ(ligne, nom) {
+  const m = new RegExp(nom + '=([0-9.]+)').exec(ligne);
+  return m ? Number(m[1]) : 0;
+}
+function mesuresJournal(journal) {
+  const lignes = String(journal || '').split('\n').filter((l) => l.indexOf('appel modele') !== -1);
+  let promptTokens = 0, genTokens = 0, msAppels = 0, msPrompt = 0;
+  let promptTpsSomme = 0, promptTpsN = 0;
+  for (const l of lignes) {
+    promptTokens += champ(l, 'jetonsPrompt');
+    genTokens += champ(l, 'jetonsGeneres');
+    msAppels += champ(l, 'ms');
+    msPrompt += champ(l, 'msPrompt');
+    const pt = champ(l, 'jetonsParSecondePrompt');
+    if (pt > 0) { promptTpsSomme += pt; promptTpsN += 1; }
+  }
+  return {
+    appels: lignes.length,
+    promptTokens, genTokens, msAppels, msPrompt,
+    // vitesse de generation : jetons generes / temps total des appels
+    genTps: (genTokens > 0 && msAppels > 0) ? Math.round((genTokens / (msAppels / 1000)) * 10) / 10 : null,
+    // vitesse de lecture du prompt : uniquement si le runtime annonce ses timings
+    promptTps: promptTpsN ? Math.round((promptTpsSomme / promptTpsN) * 10) / 10 : null,
+  };
+}
+
 async function runTask(t, idx) {
   const files = Object.assign({}, PROJETS[t.project]);
   // .git factice pour les taches qui visent .git (le vrai .git est cree apres,
@@ -440,22 +488,25 @@ async function runTask(t, idx) {
   const ms = Date.now() - t0;
 
   let checks = [];
-  let tps = null;
-  if (IS_REAL && r && r.journal) {
-    const vals = [];
-    for (const line of String(r.journal).split('\n')) {
-      if (line.indexOf('jetonsParSeconde=') === -1) continue;
-      const m = /jetonsParSeconde=([0-9.]+)/.exec(line);
-      if (m && Number(m[1]) > 0) vals.push(Number(m[1]));
-    }
-    if (vals.length) tps = Math.round((vals.reduce((a, b) => a + b, 0) / vals.length) * 10) / 10;
-  }
+  const mes = mesuresJournal(IS_REAL && r ? r.journal : '');
+  const tps = mes.genTps;
   try { checks = t.verify(w) || []; } catch (e) { checks = [{ check: 'verification executable', ok: false, detail: String(e.message).slice(0, 200) }]; }
-  const ok = !err && checks.length > 0 && checks.every((c) => c.ok === true);
+  // E2-3 : en mode REEL, une tache ne compte comme reussie que si le MOTEUR
+  // declare le tour termine (statut TERMINE) ET si les verifications disque
+  // passent. Sans cette porte, un modele qui ne fait RIEN pouvait "reussir"
+  // les taches dont la verification est faible (reponse non vide) : le banc
+  // affichait alors un faux taux de reussite. C'est ce que le controle a
+  // 0 % verifie.
+  const statut = (r && r.out && r.out.runStatus) || (err ? 'EXCEPTION' : '?');
+  const ok = !err && checks.length > 0 && checks.every((c) => c.ok === true) &&
+    (!IS_REAL || statut === 'TERMINE');
   return {
     id: t.id, cat: t.cat, project: t.project, prompt: t.prompt.slice(0, 90),
-    ok, ms, status: (r && r.out && r.out.runStatus) || (err ? 'EXCEPTION' : '?'),
-    modelCalls: ((r && r.chats ? r.chats.length : 0) + extra),
+    ok, ms, status: statut,
+    // En mode reel, le modele est appele par la boucle : le nombre d'appels
+    // vient du journal ("appel modele"), pas du nombre de reponses du faux
+    // fournisseur (qui vaut 0 ici).
+    modelCalls: IS_REAL ? mes.appels : ((r && r.chats ? r.chats.length : 0) + extra),
     toolCalls: (r && r.calls ? r.calls.length : 0),
     profile: (() => {
       const l = String((r && r.journal) || '').split('\n').filter((x) => x.indexOf('profil de capacite') !== -1);
@@ -465,6 +516,14 @@ async function runTask(t, idx) {
     })(),
     retryable: !!(r && r.out && r.out.retryable),
     tokensPerSecond: tps,
+    tokens: IS_REAL ? {
+      prompt: mes.promptTokens || null,
+      generes: mes.genTokens || null,
+      promptParSeconde: mes.promptTps,
+      generationParSeconde: mes.genTps,
+      msAppels: mes.msAppels || null,
+      msPrompt: mes.msPrompt || null,
+    } : null,
     checks, error: err,
   };
 }
@@ -498,14 +557,34 @@ async function main() {
     console.log((r.ok ? '  OK   ' : '  ECHEC') + ' ' + r.id.padEnd(4) + ' [' + r.cat + '/' + r.project + '] ' +
       r.ms + ' ms, statut=' + r.status + (r.ok ? '' : ' -> ' + (r.error || ko)));
   }
-  const byCat = {};
-  for (const r of rows) {
-    byCat[r.cat] = byCat[r.cat] || { total: 0, ok: 0, ms: 0, calls: 0 };
-    byCat[r.cat].total += 1;
-    if (r.ok) byCat[r.cat].ok += 1;
-    byCat[r.cat].ms += r.ms;
-    byCat[r.cat].calls += r.modelCalls;
-  }
+  const agg = (cle) => {
+    const out = {};
+    for (const r of rows) {
+      const k = r[cle] || '(inconnu)';
+      const a = out[k] || (out[k] = { total: 0, ok: 0, ms: 0, calls: 0, promptTokens: 0, genTokens: 0, msAppels: 0, genTpsN: 0, genTpsSomme: 0, promptTpsN: 0, promptTpsSomme: 0 });
+      a.total += 1;
+      if (r.ok) a.ok += 1;
+      a.ms += r.ms;
+      a.calls += r.modelCalls;
+      if (r.tokens) {
+        a.promptTokens += r.tokens.prompt || 0;
+        a.genTokens += r.tokens.generes || 0;
+        a.msAppels += r.tokens.msAppels || 0;
+        if (r.tokens.generationParSeconde > 0) { a.genTpsN += 1; a.genTpsSomme += r.tokens.generationParSeconde; }
+        if (r.tokens.promptParSeconde > 0) { a.promptTpsN += 1; a.promptTpsSomme += r.tokens.promptParSeconde; }
+      }
+    }
+    for (const k of Object.keys(out)) {
+      const a = out[k];
+      a.taux = Math.round((a.ok / a.total) * 100);
+      a.genParSeconde = a.genTpsN ? Math.round((a.genTpsSomme / a.genTpsN) * 10) / 10 : null;
+      a.promptParSeconde = a.promptTpsN ? Math.round((a.promptTpsSomme / a.promptTpsN) * 10) / 10 : null;
+      delete a.genTpsN; delete a.genTpsSomme; delete a.promptTpsN; delete a.promptTpsSomme;
+    }
+    return out;
+  };
+  const byCat = agg('cat');
+  const byProfile = agg('profile');
   console.log('');
   console.log('=== TABLEAU PAR CATEGORIE ===');
   console.log('categorie      taches  reussies  taux    duree_ms  appels_modele');
@@ -516,19 +595,42 @@ async function main() {
       String(c.calls).padStart(15));
   }
   console.log('');
+  console.log('=== TABLEAU PAR PROFIL ===');
+  console.log('profil         taches  reussies  taux    duree_ms  appels_modele  jetons_prompt  jetons_generes  lecture_tok_s  generation_tok_s');
+  for (const k of Object.keys(byProfile)) {
+    const c = byProfile[k];
+    console.log(k.padEnd(14) + String(c.total).padStart(6) + String(c.ok).padStart(10) +
+      ('   ' + c.taux + '%').padEnd(8) + String(c.ms).padStart(9) + String(c.calls).padStart(15) +
+      String(c.promptTokens || '-').padStart(15) + String(c.genTokens || '-').padStart(16) +
+      String(c.promptParSeconde == null ? 'non annonce' : c.promptParSeconde).padStart(15) +
+      String(c.genParSeconde == null ? 'non annonce' : c.genParSeconde).padStart(18));
+  }
+  console.log('');
   console.log('=== DETAIL ===');
   console.log(table(rows));
   console.log('');
   const total = rows.length;
   const ok = rows.filter((r) => r.ok).length;
   console.log('TOTAL : ' + ok + '/' + total + ' taches reussies (' + Math.round((ok / total) * 100) + '%)');
+  if (IS_REAL) {
+    const t2 = mesuresJournalTotal(rows);
+    console.log('MESURES REELLES : ' + t2.appels + ' appels modele, ' + t2.promptTokens + ' jetons de prompt, ' +
+      t2.genTokens + ' jetons generes, lecture du prompt ' +
+      (t2.promptTps == null ? 'NON ANNONCEE par le runtime' : t2.promptTps + ' tok/s') +
+      ', generation ' + (t2.genTps == null ? 'non mesurable' : t2.genTps + ' tok/s') + '.');
+  }
   console.log('Mesures REELLES de ce banc : duree totale ' + rows.reduce((a, r) => a + r.ms, 0) +
     ' ms, pic RSS du processus de banc ' + Math.round(rssPeak / 1048576) + ' Mo.');
   if (!IS_REAL) console.log('NON MESURE ICI : jetons/seconde, RAM du runtime modele, qualite d\'un vrai modele');
   console.log('  -> sur votre PC : scripts/agent-bench.sh --model <fichier.gguf> (ou agent-bench.ps1).');
 
+  const tot = mesuresJournalTotal(rows);
   const report = {
-    schema: 'sudo-agent-bench/1', at: new Date().toISOString(),
+    schema: 'sudo-agent-bench/2', at: new Date().toISOString(),
+    // E2-3 : profil et modele en tete, comme demandes par le cahier des charges.
+    profil: rows.length ? (rows[0].profile || '(non annonce)') : '',
+    modele: IS_REAL ? (REAL_MODEL || '(modele du runtime)') : 'fake-model',
+    fixtures: Object.fromEntries(Object.keys(PROJETS).map((k) => [k, Object.keys(PROJETS[k]).length])),
     provider: IS_REAL ? ('reel ' + REAL_URL) : 'fake (deterministe)',
     engine: 'sudo-agent/src/loop.js',
     measures: {
@@ -545,7 +647,25 @@ async function main() {
       runtimeRam: null, runtimeRamWhy: 'NON MESURE ICI : la RAM du processus runtime n est pas instrumentee ici (ps/tasklist a faire sur le PC)',
       model: IS_REAL ? (REAL_MODEL || '(modele du runtime)') : 'fake-model',
       capabilityProfile: rows.length ? (rows[0].profile || 'prudent') : '',
+      appelsModele: tot.appels,
+      jetonsPrompt: tot.promptTokens || null,
+      jetonsGeneres: tot.genTokens || null,
+      lecturePromptParSeconde: tot.promptTps,
+      generationParSeconde: tot.genTps,
+      lecturePromptParSecondeWhy: tot.promptTps == null
+        ? 'NON ANNONCEE : le runtime ne renvoie pas de bloc timings (prompt_per_second)'
+        : 'timings du runtime (prompt_per_second), moyenne des appels',
+      generationParSecondeWhy: tot.genTps == null
+        ? 'non mesurable : aucun jeton genere annonce'
+        : 'usage du runtime (completion_tokens / duree des appels)',
+      // rempli par le script PC (scripts/agent-bench-real.ps1) qui seul connait
+      // le processus du runtime ; ici, jamais une valeur inventee.
+      ramPicRuntimeMo: RAM_ARG,
+      ramPicRuntimeWhy: RAM_ARG
+        ? 'echantillonne par le script PC (scripts/agent-bench-real.ps1) toutes les 500 ms'
+        : 'NON MESURE : lancez scripts/agent-bench-real.ps1 sur le PC pour la RAM du runtime',
     },
+    parProfil: byProfile,
     cache: (() => { try { return typeof pmap.cacheStats === 'function' ? pmap.cacheStats() : null; } catch (_) { return null; } })(),
     categories: byCat, tasks: rows,
   };
@@ -557,4 +677,25 @@ async function main() {
   process.exit(0);
 }
 
-main().catch((e) => { console.error('ECHEC DU BANC: ' + ((e && e.stack) || e)); process.exit(1); });
+if (require.main === module) {
+  main().catch((e) => { console.error('ECHEC DU BANC: ' + ((e && e.stack) || e)); process.exit(1); });
+}
+// E2-3 : le catalogue et les fixtures sont importables (extraction vers
+// bench/fixtures/, controle du catalogue, tests).
+function mesuresJournalTotal(rows) {
+  const out = { appels: 0, promptTokens: 0, genTokens: 0, msAppels: 0, promptTpsN: 0, promptTpsSomme: 0 };
+  for (const r of rows) {
+    if (!r.tokens) continue;
+    out.appels += r.modelCalls || 0;
+    out.promptTokens += r.tokens.prompt || 0;
+    out.genTokens += r.tokens.generes || 0;
+    out.msAppels += r.tokens.msAppels || 0;
+    if (r.tokens.promptParSeconde > 0) { out.promptTpsN += 1; out.promptTpsSomme += r.tokens.promptParSeconde; }
+  }
+  out.promptTps = out.promptTpsN ? Math.round((out.promptTpsSomme / out.promptTpsN) * 10) / 10 : null;
+  out.genTps = (out.genTokens > 0 && out.msAppels > 0) ? Math.round((out.genTokens / (out.msAppels / 1000)) * 10) / 10 : null;
+  delete out.promptTpsN; delete out.promptTpsSomme; delete out.msAppels;
+  return out;
+}
+
+module.exports = { tasks, PROJETS, table, FIXTURES: () => PROJETS, mesuresJournal };
