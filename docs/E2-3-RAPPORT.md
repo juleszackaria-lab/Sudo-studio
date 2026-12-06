@@ -285,8 +285,22 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\agent-bench-real.ps1
 
 ---
 
-## 8. Commit et CI
+## 8. Commit, CI et paquet final
 
-Voir la ligne de suivi en fin de session : le commit est pousse sur `main`, les
-workflows `00`, `01`, `02` sont relances, et le paquet final est reconstruit par
-le depot packager.
+| Element | Valeur |
+|---|---|
+| Commit `main` (Sudo-studio) | **`fa1cc2a`** — E2-3 (le commit de ce rapport suit) |
+| `00 - Test suite` | **succes**, run `47673838437` |
+| `01 - Build Backend EXE` | **succes**, run `47673840797` |
+| `02 - Build Runtime` | **succes**, run `47673842656` |
+| Pins packager | `BACKEND_RUN_ID=47673840797`, `RUNTIME_RUN_ID=47673842656`, `SUDO_STUDIO_REF=fa1cc2a...` (les trois bougent ensemble) |
+| Paquet | run **`47675039926` : succes, 1743 s** |
+| Installateur | `SudoStudio-Installer.zip` — 380 951 564 o, artefact `15999570322`, SHA256 du zip `3c34c766570e519a0ae2cbd35877995d4b4325d7edee2f2ab5e12f83f9baae01` |
+| Portable | `SudoStudio-Portable.zip` — 440 301 217 o, artefact `15998619097`, SHA256 du zip `3a4a5b19733008ac19e3a581858fd2c4abe52a27f78530473bccd3e7d248799c` |
+| Garde-fou manifeste | `[GATE-PASS] P46-7 manifest commit=fa1cc2a0141381b92656e4e8aba09249912458cf files=9 freshness OK` |
+| Fumees du paquet | installation Windows + agent e2e : succes ; panneaux (15) : succes |
+
+**Defaut attrape par la CI pendant cette etape** : `agent-bench-real.ps1` avait
+trois `catch (_) {}` (syntaxe JavaScript) — le job « PowerShell syntax » a
+refuse le script avant tout paquet. Corrige, puis les trois workflows ont ete
+relances avant de figer les pins du packager.
