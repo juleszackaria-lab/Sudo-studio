@@ -119,6 +119,11 @@ function lier(src, dst) {
 
   check('recette : le moteur s execute sans crash', run.status === 0,
     'code=' + run.status + ' err=' + String(run.stderr || '').slice(0, 300));
+  if (run.status !== 0) {
+    console.log('     --- sortie du moteur (fin) ---');
+    for (const l of String(run.stdout || '').split('\n').slice(-25)) console.log('     ' + l);
+    for (const l of String(run.stderr || '').split('\n').slice(-10)) console.log('     ! ' + l);
+  }
   if (!fs.existsSync(out)) {
     check('recette : un resultat JSON est ecrit', false, String(run.stdout || '').slice(-400));
   } else {
@@ -138,7 +143,12 @@ function lier(src, dst) {
     check('A : verdict PASS', /^PASS/.test(r.verdicts.A), r.verdicts.A);
     check('B : gros prompt -> 14 fichiers ecrits',
       /^PASS/.test(r.verdicts.B) && r.gros_prompt.fichiers_ecrits === 14,
-      r.verdicts.B + ' ecrits=' + r.gros_prompt.fichiers_ecrits);
+      r.verdicts.B + ' ecrits=' + r.gros_prompt.fichiers_ecrits +
+      ' echecs=' + JSON.stringify((r.gros_prompt.echecs || []).slice(0, 3)));
+    if ((r.gros_prompt.echecs || []).length) {
+      console.log('     --- pourquoi des fichiers ont echoue ---');
+      for (const e of r.gros_prompt.echecs) console.log('     ' + e.chemin + ' : ' + e.preuve);
+    }
     check('B : analyse sans modele (type nextjs, 22 exigences, 2 hors perimetre)',
       r.gros_prompt.type === 'nextjs' && r.gros_prompt.exigences >= 20 && r.gros_prompt.hors_perimetre.length === 2,
       JSON.stringify({ t: r.gros_prompt.type, e: r.gros_prompt.exigences, h: r.gros_prompt.hors_perimetre }));

@@ -458,6 +458,9 @@ async function phaseB(work, out) {
   out.gros_prompt.statut = (etat && etat.statut) || (res && res.statut) || '?';
   out.gros_prompt.faits = etat ? etat.fichiers.filter((f) => f.statut === 'fait').length + '/' + etat.fichiers.length : 'n/a';
   out.gros_prompt.registre = etat ? chantier.cheminRegistre(vide, etat.id) : '';
+  // Pourquoi un fichier a echoue : la raison reelle, recopiee telle quelle.
+  out.gros_prompt.echecs = etat ? etat.fichiers.filter((f) => f.statut !== 'fait')
+    .slice(0, 6).map((f) => ({ chemin: f.chemin, statut: f.statut, preuve: String(f.preuve || '').slice(0, 160) })) : [];
   out.gros_prompt.rapport = etat ? String((chantier.rapportFinal(etat) || {}).texte || '').split('\n').slice(0, 16).join('\n') : '';
   // Le statut du chantier peut rester "incomplet" pour une seule raison : le
   // jalon de verification (npm test) echoue sur le code produit. C'est une
@@ -472,6 +475,7 @@ async function phaseB(work, out) {
   out.gros_prompt.projet = vide;
   console.log('[B] execution : ' + ms(duree) + ' | fichiers ecrits=' + out.gros_prompt.fichiers_ecrits +
     ' | faits=' + out.gros_prompt.faits + ' | ' + out.gros_prompt.verdict);
+  for (const e of (out.gros_prompt.echecs || [])) console.log('     ECHEC ' + e.chemin + ' : ' + e.preuve);
   return out;
 }
 
