@@ -280,9 +280,15 @@ tour, durée du 2e tour, empreinte du préfixe.
 
 ### État des workflows au moment du rapport
 
-| Workflow | Résultat |
-|---|---|
-| `01 - Build Backend EXE` | **succès** |
-| `00 - Test suite` (1re passe, `037738f`) | **échec** : 96 suites, 1 échec = `test-p73-panel.js` (le défaut ci-dessus) |
-| `02 - Build Runtime` | en cours à la rédaction |
-| `00 - Test suite` (2e passe, après correctif) | voir le rapport de suivi |
+| Workflow (commit) | Résultat | Durée |
+|---|---|---|
+| `00 - Test suite` `037738f` (1re passe) | **échec** : 96 suites, 1 échec = `test-p73-panel.js` (le défaut ci-dessus) | 291 s / 295 s |
+| `00 - Test suite` `36ed07f` (après correctif) | **succès** | **281 s** (base : 267 s, +14 s) |
+| `01 - Build Backend EXE` `037738f` | succès | 103 s |
+| `01 - Build Backend EXE` `36ed07f` | **succès** | **64 s** (base : 94 s) |
+| `02 - Build Runtime` `037738f` | **succès** | 752 s (base : 566 s — aucune source du runtime n'a changé ; écart de charge de la machine) |
+| `02 - Build Runtime` `36ed07f` | en file d'attente à la rédaction (run `47670635204`) ; le commit ne touche ni le runtime ni son code | — |
+| `06 - Smoke installé` | non déclenché pour E2-2 (aucun paquet livré dans cette étape) | — |
+
+**Budget CI** : +14 s sur le job `00` (96 suites au lieu de 94, deux suites pures),
+`01` plus rapide de 30 s, aucune suite supprimée ni affaiblie.
