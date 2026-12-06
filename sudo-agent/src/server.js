@@ -34,6 +34,8 @@ const hardwareMod = require('./hardware');
 const profilesMod = require('./modelProfiles');
 const probeMod = require('./providerProbe');
 const guidedTurnMod = require('./guidedTurn');
+const chantierMod = require('./chantier');
+const cahierMod = require('./cahier');
 
 const HOST = '127.0.0.1';
 const MAX_BODY = 1024 * 1024; // 1 MB
@@ -317,6 +319,63 @@ function createApp(opts) {
           sendJson(res, 500, { error: String((e && e.message) || e).slice(0, 300) });
           done(500); return;
         }
+      }
+      // -- E3-1 : CHANTIER (gros prompt) -------------------------------------
+      // POST /chantier            { cahier, projectRoot, valider } -> plan ou execution
+      // POST /chantier/{id}/continuer  { projectRoot }               -> reprise "continu"
+      // GET  /chantier/{id}?projectRoot=...                          -> registre + rapport
+      if (req.method === 'POST' && p === '/chantier') {
+        const body = await readBody(req);
+        const r = toolRoot(body.projectRoot);
+        if (!r.ok) { sendJson(res, 400, { error: r.error }); done(400); return; }
+        if (!provider) { sendJson(res, 503, { error: 'provider non configure.' }); done(503); return; }
+        const analyse = cahierMod.analyser(String(body.cahier || ''));
+        if (analyse.bloque && !body.typeForce) {
+          sendJson(res, 200, { bloque: true, analyse: analyse, ambiguites: analyse.ambiguites,
+            question: require('./guided').choixNumerotes(analyse.ambiguites[0].question, analyse.ambiguites[0].options) });
+          done(200); return;
+        }
+        try {
+          const sortie = await chantierMod.executer({
+            root: r.root, analyse: analyse, id: body.id || undefined,
+            valider: body.valider === 'Modifier' ? 'Modifier' : 'Lancer',
+            chat: async (o2) => chatOnce(provider, { model: (provider && provider.model) || '',
+              messages: o2.messages, temperature: o2.temperature, maxTokens: o2.maxTokens }),
+            nCtx: body.nCtx || 4096,
+            mesures: body.mesures || null,
+            jalons: body.jalons !== false,
+          });
+          sendJson(res, 200, sortie); done(200); return;
+        } catch (e) {
+          sendJson(res, 500, { error: String((e && e.message) || e).slice(0, 300) }); done(500); return;
+        }
+      }
+      const mChantier = p.match(/^\/chantier\/([A-Za-z0-9_-]{1,80})(\/continuer)?$/);
+      if (mChantier && mChantier[2] === '/continuer' && req.method === 'POST') {
+        const body = await readBody(req);
+        const r = toolRoot(body.projectRoot);
+        if (!r.ok) { sendJson(res, 400, { error: r.error }); done(400); return; }
+        if (!provider) { sendJson(res, 503, { error: 'provider non configure.' }); done(503); return; }
+        try {
+          const sortie = await chantierMod.reprendre(r.root, mChantier[1], {
+            chat: async (o2) => chatOnce(provider, { model: (provider && provider.model) || '',
+              messages: o2.messages, temperature: o2.temperature, maxTokens: o2.maxTokens }),
+            nCtx: body.nCtx || 4096, mesures: body.mesures || null, jalons: body.jalons !== false,
+          });
+          sendJson(res, 200, sortie); done(200); return;
+        } catch (e) {
+          sendJson(res, 500, { error: String((e && e.message) || e).slice(0, 300) }); done(500); return;
+        }
+      }
+      if (mChantier && !mChantier[2] && req.method === 'GET') {
+        const q = new URL(req.url, 'http://x').searchParams;
+        const r = toolRoot(q.get('projectRoot'));
+        if (!r.ok) { sendJson(res, 400, { error: r.error }); done(400); return; }
+        const etat = chantierMod.charger(r.root, mChantier[1]);
+        if (!etat) { sendJson(res, 404, { error: 'chantier introuvable.' }); done(404); return; }
+        sendJson(res, 200, { statut: etat.statut, plan: etat.plan, fichiers: etat.fichiers,
+          exigences: etat.exigences, jalons: etat.jalons, rapport: chantierMod.rapportFinal(etat) });
+        done(200); return;
       }
       // -- sessions ----------------------------------------------------------
       if (req.method === 'POST' && p === '/sessions') {
