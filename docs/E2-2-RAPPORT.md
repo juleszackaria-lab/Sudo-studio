@@ -261,3 +261,28 @@ tour, durée du 2e tour, empreinte du préfixe.
   arrive par injection (`chat`). Aucun test n'appelle le réseau.
 - **Pas de promesse non mesurée** : chaque chiffre du §2 a sa sortie ; le reste est marqué
   PARTIEL ou NON PROUVÉ.
+
+---
+
+## 9. Commit, publication et CI
+
+| Élément | Valeur |
+|---|---|
+| Commit poussé sur `main` | **`037738f`** (parent `8ba666f`) — contient E2-1 + E2-2 |
+| Correctif inclus | `sudo-agent/data/model-profiles.json` est **versionné** (`data/` étant ignoré, un clone neuf perdait les profils et retombait sur « indisponible ») |
+| Correctif inclus (attrapé par la CI) | `AgentPanel.js` : le texte de l'infobulle du profil était écrit dans le **corps d'un littéral gabarit** ; le `\n` y devenait un vrai saut de ligne dans le script du panneau et cassait son analyse (`SyntaxError: Invalid or unexpected token`). Doublé en `\\n`. |
+| Suites locales sur la base distante | **96 suites, 0 échec** (`run-all.js`) |
+| CI | voir la ligne ci-dessous |
+
+> Sans le job « P73 PANNEAU » de la CI, ce défaut d'échappement serait passé : le panneau
+> aurait été vide en production alors que toutes les suites Node locales étaient vertes.
+> C'est exactement le genre de régression que la vérification côté CI doit attraper.
+
+### État des workflows au moment du rapport
+
+| Workflow | Résultat |
+|---|---|
+| `01 - Build Backend EXE` | **succès** |
+| `00 - Test suite` (1re passe, `037738f`) | **échec** : 96 suites, 1 échec = `test-p73-panel.js` (le défaut ci-dessus) |
+| `02 - Build Runtime` | en cours à la rédaction |
+| `00 - Test suite` (2e passe, après correctif) | voir le rapport de suivi |

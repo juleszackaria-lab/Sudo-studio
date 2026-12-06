@@ -350,7 +350,7 @@ function renderProfil(d) {
   profilTxt.textContent = "Profil : " + (d.id || "?") +
     (d.fenetre_sure ? " (" + d.fenetre_sure + ")" : "");
   if (profilBadge) {
-    profilBadge.title = (d.texte || "") + (d.materiel ? "\n" + d.materiel : "");
+    profilBadge.title = (d.texte || "") + (d.materiel ? "\\n" + d.materiel : "");
     profilBadge.classList.toggle("on", d.id === "externe" || d.id === "grand");
   }
 }
