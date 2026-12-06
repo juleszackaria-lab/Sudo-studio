@@ -359,6 +359,12 @@ class AgentLogger {
       '# chemin rapide: ' + flatField(facts.fastpathCoupe ? 'inactif' : 'actif') +
         ' [source=' + flatField(facts.fastpathSource) + ']' +
         (facts.fastpathCoupe ? ' [SUDO_P70_FASTPATH=0]' : ''),
+      // E2-1 : le materiel detecte et le PROFIL DE MODELE choisi, avec sa raison.
+      // Ces deux lignes sont ecrites au demarrage, dans le meme en-tete que le
+      // build : on sait toujours QUEL profil tourne et POURQUOI.
+      ...(facts.hardware ? ['# materiel: ' + flatField(facts.hardware)] : []),
+      ...(facts.profil ? ['# profil modele: ' + flatField(facts.profil)] : []),
+      ...(facts.recommandation ? ['# modele recommande: ' + flatField(facts.recommandation)] : []),
     ].join('\n');
     if (!this.fileOk) {
       try { process.stderr.write(banner + '\n'); } catch (_) {}

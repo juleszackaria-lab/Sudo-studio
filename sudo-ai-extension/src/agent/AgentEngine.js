@@ -420,6 +420,19 @@ class AgentEngine extends EventEmitter {
         return out;
     }
 
+    /**
+     * E2-1 : materiel detecte, profil de modele choisi et sa raison, modele
+     * recommande. Lecture seule, aucun appel modele. Le panneau affiche cette
+     * ligne telle quelle ; si le serveur ne repond pas, on ne montre rien.
+     */
+    async materielInfo() {
+        try {
+            const r = await this._server.request('/materiel', { timeoutMs: 8000 });
+            if (r && r.body && r.body.profilTexte) return r.body;
+            return null;
+        } catch (_) { return null; }
+    }
+
     // -- approvals (poll-based: the loop never blocks, requests land in --
     // -- the server pending map; allow-decisions execute server-side) -------
     _startPoll(sid) {

@@ -14,7 +14,7 @@ const { createLogger, newCorr, corrFromReq, maskSecrets, gatherSessionInfo } = r
 const msgFr = require('./msgFr');
 const { createStore } = require('./store');
 const { createRegistry } = require('./registry');
-const { normalizeConfig, probeProvider, waitForRuntime } = require('./providers');
+const { normalizeConfig, probeProvider, waitForRuntime, chatOnce } = require('./providers');
 const { runTurn, abortRun } = require('./loop');
 const toolMod = require('./tools');
 const permMod = require('./permissions');
@@ -30,6 +30,10 @@ const extMod = require('./extensions');
 const jobMod = require('./job'); // P56-4: etat des projets (reprise)
 const pmapMod = require('./projectmap');
 const execMod = require('./exec');
+const hardwareMod = require('./hardware');
+const profilesMod = require('./modelProfiles');
+const probeMod = require('./providerProbe');
+const guidedTurnMod = require('./guidedTurn');
 
 const HOST = '127.0.0.1';
 const MAX_BODY = 1024 * 1024; // 1 MB
@@ -83,6 +87,63 @@ function publicProvider(cfg) {
   } catch (_) { base = ''; }
   // NEVER include apiKey.
   return { configured: true, type: cfg.type, model: cfg.model || '', baseUrl: base };
+}
+
+
+// E2-1 : contexte MATERIEL + PROFIL DE MODELE, calcule une fois au demarrage.
+// Aucun modele n'est appele ici : on lit le disque, le systeme et le manifeste.
+let ctxMateriel = null;
+function contexteMateriel(providerCfg, catalogueFile) {
+  if (ctxMateriel) return ctxMateriel;
+  const hw = hardwareMod.detect();
+  let model = { id: (providerCfg && providerCfg.model) || null, connu: false, paramsB: null };
+  try {
+    const cat = JSON.parse(require('fs').readFileSync(catalogueFile ||
+      path.join(__dirname, '..', '..', 'models-manifest.json'), 'utf8'));
+    const liste = Array.isArray(cat.models) ? cat.models : [];
+    // Le fournisseur peut nommer le modele "Qwen/....-7B-Instruct-GGUF" alors que
+    // le catalogue le publie sous "bartowski/....-7B-Instruct-GGUF" : on compare
+    // le DERNIER segment de l identifiant, sans le prefixe d editeur.
+    const court = (x) => String(x || '').split('/').pop().toLowerCase().replace(/\.gguf$/, '');
+    const trouve = liste.find((m) => m && (m.id === model.id || m.label === model.id ||
+      court(m.id) === court(model.id) || court(m.file) === court(model.id)));
+    if (trouve) {
+      model.connu = true;
+      model.label = trouve.label || trouve.id;
+      model.paramsB = profilesMod.paramsFromText(trouve.label) || profilesMod.paramsFromText(trouve.id);
+    }
+  } catch (_) { /* catalogue illisible : le profil prudent fera son travail */ }
+  // Un manifeste de profils absent ou casse ne doit JAMAIS faire taire le
+  // journal : on degrade le profil, on le dit, et l en-tete est ecrit quand meme.
+  let choix = null;
+  try {
+    choix = profilesMod.choose({
+      hardware: hw, model: model,
+      provider: { type: (providerCfg && providerCfg.type === 'cloud') ? 'externe' : 'local' },
+      override: profilesMod.overrideFrom(process.env.SUDO_AGENT_HOME || undefined),
+    });
+  } catch (e) {
+    choix = {
+      id: 'indisponible', libelle: 'profil indisponible', protocole: 'non determine',
+      outils_max: null, fenetre_sure: null, budget_prompt_pct: null, taille_etape: null,
+      raison: 'manifeste de profils illisible : ' + String((e && e.message) || e).slice(0, 120),
+      source: 'auto', version: null,
+      avertissement: 'Manifeste de profils absent ou invalide : le produit ne devine ni la fenetre sure ni la surface d outils.',
+    };
+  }
+  let reco = { recommande: null, motif: 'catalogue illisible', autres: [] };
+  try { reco = profilesMod.recommend(hw); } catch (_) { /* deja par defaut */ }
+  ctxMateriel = {
+    hardware: hw,
+    hardwareLine: hardwareMod.describe(hw),
+    model: model,
+    profil: choix,
+    profilLine: profilesMod.describe(choix),
+    recommandation: reco,
+    recommandationLine: reco && reco.recommande
+      ? (reco.recommande.label + ' : ' + reco.motif) : 'aucune recommandation',
+  };
+  return ctxMateriel;
 }
 
 function createApp(opts) {
@@ -178,6 +239,85 @@ function createApp(opts) {
         done(200); return;
       }
       if (req.method === 'GET' && p === '/providers') { sendJson(res, 200, { providers: [publicProvider(provider)], issue: providerIssue }); done(200); return; }
+      // -- E2-1 : materiel, profil choisi et sa raison, modele recommande ----
+      // Lecture seule, aucune sonde reseau ici (la sonde du fournisseur est un
+      // acte explicite : POST /provider/probe).
+      if (req.method === 'GET' && p === '/materiel') {
+        const ctx = contexteMateriel(provider);
+        sendJson(res, 200, {
+          materiel: ctx.hardware,
+          materielTexte: ctx.hardwareLine,
+          profil: ctx.profil,
+          profilTexte: ctx.profilLine,
+          modele: ctx.model,
+          recommandation: ctx.recommandation,
+          recommandationTexte: ctx.recommandationLine,
+        });
+        done(200); return;
+      }
+      // -- E2-1 : test de connexion + sonde de capacite du fournisseur --------
+      // Corps : { baseUrl, model, apiKey?, timeoutMs?, apiKeyRef? }
+      // La cle n'est jamais renvoyee ni journalisee. Rien n'est active ici :
+      // la sonde ne fait qu'un GET /v1/models et UN appel de chat court.
+      if (req.method === 'POST' && p === '/provider/probe') {
+        const body = await readBody(req);
+        const cfg = { baseUrl: body.baseUrl, model: body.model, type: 'externe',
+          timeoutMs: body.timeoutMs, enabled: body.enabled === true };
+        if (!cfg.apiKey && body.apiKeyRef) {
+          try { cfg.apiKey = keyringMod.getSecret(String(body.apiKeyRef)); } catch (_) { cfg.apiKey = null; }
+        }
+        if (body.apiKey) cfg.apiKey = String(body.apiKey);
+        const r = await probeMod.chooseProtocol(cfg, { timeoutMs: body.timeoutMs });
+        // La profondeur du choix (profil externe) suit la sonde, jamais l'inverse.
+        if (log) {
+          try {
+            log.info('sonde fournisseur', { host: cfg.baseUrl ? String(cfg.baseUrl).slice(0, 80) : '',
+              protocole: r.protocole, natifs: r.sonde ? r.sonde.outilsNatifs : null,
+              ms: r.sonde ? r.sonde.ms : null }, corr);
+          } catch (_) {}
+        }
+        sendJson(res, r.ok ? 200 : 502, r); done(r.ok ? 200 : 502); return;
+      }
+      // -- E2-2 : un tour GUIDE, avec le fournisseur configure ---------------
+      // Corps : { task, root, mode, approve, maxCycles, profilId }
+      // Le moteur pose la question etroite, applique les blocs (edition fiable),
+      // lance la verification du projet (2 cycles max) et rend un rapport
+      // honnete + les MESURES (tokens estimes du prompt, durees, empreinte).
+      if (req.method === 'POST' && p === '/guided') {
+        const body = await readBody(req);
+        const root = String(body.root || '');
+        const okRoot = (() => {
+          try { return require('fs').statSync(root).isDirectory(); } catch (_) { return false; }
+        })();
+        if (!okRoot) { sendJson(res, 400, { error: 'dossier de projet invalide.' }); done(400); return; }
+        if (!provider) { sendJson(res, 503, { error: 'provider non configure (SUDO_AGENT_PROVIDER absent).' }); done(503); return; }
+        try {
+          const r = await guidedTurnMod.guidedTurn({
+            chat: async (o2) => chatOnce(provider, { model: (provider && provider.model) || '',
+              messages: o2.messages, temperature: o2.temperature, maxTokens: o2.maxTokens }),
+            task: String(body.task || '').slice(0, 1200),
+            root: root,
+            mode: body.mode === 'fichier' ? 'fichier' : (body.mode === 'edition' ? 'edition' : 'mixte'),
+            approve: body.approve === true,
+            profilId: body.profilId || (contexteMateriel(provider).profil || {}).id,
+            maxCycles: body.maxCycles === 1 ? 1 : 2,
+            verifier: body.verifier !== false,
+            delaiMs: Number(body.delaiMs) || undefined,
+          });
+          if (log) {
+            try {
+              log.info('tour guide', { ecrits: r.application.ecrits, verdict: r.bilan.verdict,
+                verification: r.verification ? r.verification.verdict : 'aucune',
+                tokensPrompt: r.mesure.prompt.tokensEstimes, prefixe: r.mesure.prefixe,
+                ms1: r.mesure.dureePremierTourMs, ms2: r.mesure.dureeSecondTourMs }, corr);
+            } catch (_) {}
+          }
+          sendJson(res, 200, r); done(200); return;
+        } catch (e) {
+          sendJson(res, 500, { error: String((e && e.message) || e).slice(0, 300) });
+          done(500); return;
+        }
+      }
       // -- sessions ----------------------------------------------------------
       if (req.method === 'POST' && p === '/sessions') {
         const body = await readBody(req);
@@ -917,7 +1057,10 @@ function startFromEnv() {
       // P72-0 : la racine d installation permet de lire build-manifest.json
       // (SHA agent/backend/runtime) et donc de savoir QUEL code tourne.
       const instRoot = process.env.SUDO_STUDIO_ROOT || path.resolve(__dirname, '..', '..');
-      log.sessionHeader(gatherSessionInfo({ build: 'sudo-agent/' + ver, provider: publicProvider(parsed.provider), port: port, root: instRoot }));
+      const ctx = contexteMateriel(parsed.provider);
+      log.sessionHeader(gatherSessionInfo({ build: 'sudo-agent/' + ver, provider: publicProvider(parsed.provider),
+        port: port, root: instRoot, hardware: ctx.hardwareLine, profil: ctx.profilLine,
+        recommandation: ctx.recommandationLine }));
     } catch (_) {}
     // P63-B/P5/P6 : UN SEUL emplacement d'etat. L'ancien dossier global
     // (~/.sudo_studio/agent) n'est plus lu ni ecrit : il est DETECTE ici et

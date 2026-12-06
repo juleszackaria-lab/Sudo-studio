@@ -50,6 +50,70 @@ function isLoopback(host) {
   return false;
 }
 
+// E2-1 : mode etanche + FOURNISSEUR DU CLIENT. Un serveur interne (API
+// compatible OpenAI de l'entreprise) doit rester joignable quand le mode
+// strict est actif, MAIS seulement si l'administrateur l'a autorise :
+//   - sealed_mode.json : { allow_internal: true } et/ou
+//                        { allow_internal_hosts: ["10.0.0.5", "ollama.interne"] }
+//   - variables : SUDO_SEALED_ALLOW_INTERNAL=1, SUDO_SEALED_ALLOW_HOSTS=10.0.0.5,...
+// Sans autorisation explicite, RIEN ne change : hors boucle locale = refuse.
+// Jamais actif par defaut.
+function isPrivateAddress(host) {
+  const h = String(host || '').replace(/^\[|\]$/g, '').toLowerCase();
+  if (/^10\./.test(h)) return true;
+  if (/^192\.168\./.test(h)) return true;
+  if (/^172\.(1[6-9]|2[0-9]|3[01])\./.test(h)) return true;
+  if (/^169\.254\./.test(h)) return true;
+  return false;
+}
+
+function allowedHosts() {
+  const out = new Set();
+  const envHosts = String(process.env.SUDO_SEALED_ALLOW_HOSTS || '');
+  for (const h of envHosts.split(',')) {
+    const v = h.trim().toLowerCase();
+    if (v) out.add(v);
+  }
+  try {
+    const j = JSON.parse(fs.readFileSync(stateFile(), 'utf8'));
+    const list = Array.isArray(j.allow_internal_hosts) ? j.allow_internal_hosts : [];
+    for (const h of list) {
+      const v = String(h || '').trim().toLowerCase();
+      if (v) out.add(v);
+    }
+  } catch (_) { /* pas d autorisation nominative */ }
+  return out;
+}
+
+function allowInternal() {
+  const env = String(process.env.SUDO_SEALED_ALLOW_INTERNAL || '').toLowerCase();
+  if (env === '1' || env === 'true') return true;
+  try {
+    const j = JSON.parse(fs.readFileSync(stateFile(), 'utf8'));
+    return j.allow_internal === true;
+  } catch (_) { return false; }
+}
+
+/**
+ * Le mode strict autorise-t-il cette destination ?
+ *   boucle locale            -> oui, toujours
+ *   hote interne designe     -> oui, seulement avec autorisation explicite
+ *   autre                    -> non
+ */
+function isAllowedTarget(host) {
+  if (isLoopback(host)) return { ok: true, why: 'boucle locale' };
+  const h = String(host || '').replace(/^\[|\]$/g, '').toLowerCase();
+  const nommes = allowedHosts();
+  if (h && nommes.has(h)) return { ok: true, why: 'hote interne autorise par l administrateur' };
+  if (isPrivateAddress(h) && allowInternal()) {
+    return { ok: true, why: 'adresse interne autorisee par l administrateur' };
+  }
+  if (isPrivateAddress(h)) {
+    return { ok: false, why: 'adresse interne sans autorisation explicite (Administration > Politiques)' };
+  }
+  return { ok: false, why: 'hors boucle locale' };
+}
+
 function readState() {
   if (sealed !== null) return sealed;
   const env = String(process.env.SUDO_SEALED_MODE || '').toLowerCase();
@@ -131,8 +195,9 @@ function install() {
             ? (args[0].hostname || args[0].host)
             : new URL(String(args[0])).hostname;
         } catch (_) { hostname = ''; }
-        if (!isLoopback(hostname)) {
-          const err = deny(t, 'mode strict actif');
+        const verdict = isAllowedTarget(hostname);
+        if (!verdict.ok) {
+          const err = deny(t, verdict.why || 'mode strict actif');
           const fake = new (require('events').EventEmitter)();
           fake.end = () => {};
           fake.write = () => {};
@@ -164,8 +229,9 @@ function install() {
       if (readState()) {
         let hostname = '';
         try { hostname = new URL(typeof input === 'string' ? input : input.url).hostname; } catch (_) { hostname = ''; }
-        if (hostname && !isLoopback(hostname)) {
-          return Promise.reject(deny(String(input && input.url ? input.url : input), 'mode strict actif (fetch)'));
+        const verdictFetch = isAllowedTarget(hostname);
+        if (hostname && !verdictFetch.ok) {
+          return Promise.reject(deny(String(input && input.url ? input.url : input), verdictFetch.why + ' (fetch)'));
         }
       }
       return origFetch.call(this, input, init);
@@ -180,8 +246,9 @@ function install() {
       const a = args[0];
       if (typeof a === 'object' && a !== null) hostname = a.host || '';
       else if (typeof args[1] === 'string') hostname = args[1];
-      if (hostname && !isLoopback(hostname)) {
-        const err = deny(hostname + ':' + (args[1] || ''), 'mode strict actif (socket brut)');
+      const verdictSocket = isAllowedTarget(hostname);
+      if (hostname && !verdictSocket.ok) {
+        const err = deny(hostname + ':' + (args[1] || ''), verdictSocket.why + ' (socket brut)');
         const s = new net.Socket();
         process.nextTick(() => s.destroy(err));
         return s;
@@ -211,4 +278,4 @@ function _reset() { blockedCount = 0; lastBlock = null; events.length = 0; }
 /** Test-only : force le dossier d etat. */
 function _setStateDir(d) { stateDir = d; sealed = null; }
 
-module.exports = { install, status, setSealed: writeState, isSealed: readState, audit, isLoopback, _reset, _setStateDir };
+module.exports = { isAllowedTarget, allowInternal, isPrivateAddress, install, status, setSealed: writeState, isSealed: readState, audit, isLoopback, _reset, _setStateDir };

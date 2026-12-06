@@ -1,0 +1,73 @@
+{
+  "schema": 1,
+  "note": "E2-1 : les PROFILS DE MODELE sont des DONNEES. Aucun choix de fenetre, de budget ou de protocole n est ecrit dans le code : il est lu ici. Un administrateur peut surcharger le choix (variable SUDO_MODEL_PROFILE, fichier <etat>/model-profile.json, ou parametre override).",
+  "version": "e2-1.1",
+  "protocoles": {
+    "texte_guide": "le modele ne sait pas appeler les outils : on lui demande une ligne JSON par etape (plus lent, plus sur sur un petit modele)",
+    "outils_natifs": "le modele appelle les outils par l API native (tool_calls) : moins de tokens, moins d erreurs",
+    "auto": "le protocole est decide par la SONDE du fournisseur (voir providerProbe), pas par le profil"
+  },
+  "selection": {
+    "note": "Regles evaluatees DANS L ORDRE. La premiere vraie gagne. Les cles de 'quand' sont des donnees : aucune n est codee en dur pour un profil particulier.",
+    "regles": [
+      { "profil": "externe", "quand": { "fournisseur": "externe" } },
+      { "profil": "prudent", "quand": { "modele_inconnu": true } },
+      { "profil": "petit", "quand": { "params_max_b": 4, "ram_libre_max_go": 6, "mode": "ou" } },
+      { "profil": "grand", "quand": { "params_min_b": 14, "ram_totale_min_go": 24, "mode": "ou" } }
+    ],
+    "defaut": "standard"
+  },
+  "profils": {
+    "petit": {
+      "libelle": "Petit modele (4 B et moins, ou RAM libre faible)",
+      "protocole": "texte_guide",
+      "outils_max": 8,
+      "fenetre_sure": 4096,
+      "budget_prompt_pct": 20,
+      "taille_etape": "petite (une operation par etape, contenu court)",
+      "ram_conseillee_go": 8,
+      "note": "Sur un 4 B, un prompt long noie la consigne : on garde la fenetre courte et on reduit la surface d outils."
+    },
+    "standard": {
+      "libelle": "Modele standard (7 B, 16 Go de RAM)",
+      "protocole": "auto",
+      "outils_max": 12,
+      "fenetre_sure": 8192,
+      "budget_prompt_pct": 25,
+      "taille_etape": "moyenne (une operation, contenu jusqu a une fonction entiere)",
+      "ram_conseillee_go": 16,
+      "note": "Le profil des postes de developpement courants : 7-8 B quantifies, 16 Go."
+    },
+    "grand": {
+      "libelle": "Grand modele (14 B et plus, ou station de travail)",
+      "protocole": "outils_natifs",
+      "outils_max": 24,
+      "fenetre_sure": 16384,
+      "budget_prompt_pct": 30,
+      "taille_etape": "grande (plusieurs fichiers, plan explicite)",
+      "ram_conseillee_go": 32,
+      "note": "Au-dela de 14 B, le modele tient un plan multi-fichiers : on ouvre la surface d outils."
+    },
+    "externe": {
+      "libelle": "Fournisseur du client (API compatible OpenAI, serveur interne)",
+      "protocole": "outils_natifs",
+      "outils_max": 32,
+      "fenetre_sure": 32768,
+      "budget_prompt_pct": 30,
+      "taille_etape": "grande (le serveur du client porte le contexte)",
+      "ram_conseillee_go": 0,
+      "note": "Le materiel local ne porte pas le modele : la RAM conseillee ne s applique pas. La sonde confirme ou infirme les appels d outils natifs."
+    },
+    "prudent": {
+      "libelle": "Modele inconnu : profil prudent",
+      "protocole": "texte_guide",
+      "outils_max": 6,
+      "fenetre_sure": 4096,
+      "budget_prompt_pct": 15,
+      "taille_etape": "petite (une operation, verifiable)",
+      "ram_conseillee_go": 8,
+      "avertissement": "Modele inconnu du catalogue : profil prudent applique (fenetre 4096, 6 outils, texte guide). Declarez le modele pour lever la prudence.",
+      "note": "Le produit ne devine jamais les capacites d un modele qu il n a pas mesure."
+    }
+  }
+}

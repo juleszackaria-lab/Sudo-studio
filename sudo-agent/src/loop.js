@@ -51,6 +51,8 @@ const skillsMod = require('./skills');
 const agentsMod = require('./agents');
 const commandsMod = require('./commands');
 const recovery = require('./recovery');
+const guidedMod = require('./guided');
+const editMod = require('./editReliable');
 const recipes = require('./recipes');
 const extMod = require('./extensions');
 const pmap = require('./projectmap');
@@ -2565,9 +2567,26 @@ async function toolsTurn(base, session, toolsCtx) {
     journal('warn', 'format de secours (FICHIER: chemin)', { used: recoveryUsed });
     const fb = await chatOnce(provider, { model, messages: modelMessages().concat([
       { role: 'user', content: recovery.fallbackPrompt(base.prompt) }]), onRequest: onReq });
-    const parsed = recovery.parseFileBlocks(fb && fb.text);
-    journal('info', 'roundOnce format de secours rendu', { files: (parsed.files || []).length,
-      ok: !!parsed.ok, chars: String((fb && fb.text) || '').length });
+    // E2-2 : le format de secours est remplace par le PROTOCOLE GUIDE. On lit
+    // les blocs (fichier entier ou paire ANCIEN/NOUVEAU), on repare les
+    // marqueurs manquants, et on dit POURQUOI il n y a rien quand il n y a rien
+    // (l ancien journal disait "files=0 chars=13" sans explication).
+    const guide = guidedMod.parseBlocs(fb && fb.text);
+    const fichiers = (guide.blocs || []).filter((b) => b.type === 'fichier')
+      .map((b) => ({ path: b.chemin, content: b.contenu }));
+    const editions = (guide.blocs || []).filter((b) => b.type === 'edition');
+    const bavard = guidedMod.estBavardage(fb && fb.text);
+    const parsed = {
+      ok: !!(fichiers.length || editions.length),
+      files: fichiers,
+      editions: editions,
+      refused: guide.refused || [],
+      reason: guide.reason || (bavard ? 'reponse sans bloc (bavardage)' : ''),
+    };
+    journal(parsed.ok ? 'info' : 'warn', 'roundOnce format de secours rendu', {
+      format: guide.format, fichiers: fichiers.length, editions: editions.length,
+      refuses: (guide.refused || []).length, raison: parsed.reason || '',
+      chars: String((fb && fb.text) || '').length, bavardage: bavard });
     return { text: String((fb && fb.text) || ''), toolCalls: [], usage: (fb && fb.usage) || null,
       fallback: { parsed, raw: String((fb && fb.text) || '').slice(0, 2000) } };
   };
@@ -2867,6 +2886,19 @@ async function toolsTurn(base, session, toolsCtx) {
       // sont EMPILES puis ecrits par le chemin normal d'outil (approbation,
       // journal, verification) : la panne fournisseur ne doit pas abandonner
       // la tache, et aucun raccourci ne contourne les garde-fous.
+      // E2-2 : les blocs EDITION (ANCIEN/NOUVEAU) sont appliques par le moteur
+      // (remplacement exact verifie, controle de syntaxe, retour arriere), puis
+      // les blocs FICHIER suivent le chemin d outil normal.
+      if (!calls.length && reply.fallback && reply.fallback.parsed
+          && (reply.fallback.parsed.editions || []).length && !runEntry.aborted) {
+        const app = editMod.appliquerBlocs(reply.fallback.parsed.editions,
+          { root: root, approve: true });
+        journal('info', 'editions du protocole guide', {
+          appliquees: app.ecrits,
+          refusees: app.resultats.filter((r) => r.statut !== 'applique').length,
+          details: app.resultats.map((r) => r.chemin + '=' + r.statut).slice(0, 6) });
+        reply.fallback.parsed.files = (reply.fallback.parsed.files || []);
+      }
       if (!calls.length && reply.fallback && reply.fallback.parsed
           && reply.fallback.parsed.ok && reply.fallback.parsed.files.length && !runEntry.aborted) {
         fallbackRounds += 1;

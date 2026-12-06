@@ -311,6 +311,7 @@ ${modeBlock}  <label for="providerSel">Fournisseur</label>
   <button id="extBadge" class="extbadge" title="Extensions disponibles pour l'agent (MCP, skills, commandes, agents). Cliquer pour actualiser."><span class="codicon codicon-extensions"></span><span id="extTxt">0 MCP, 0 skill actif</span></button>
   ${isChat ? '' : '<label for="agentSel">Agent</label>\n  <select id="agentSel" title="Agent pour ce tour"><option value="Build">Build</option><option value="Plan">Plan</option></select>'}
   ${agentCtrls}${toAgentBlock}  <button id="rt" class="rtbtn" title="Cliquer pour actualiser"><span class="dot bad" id="rtDot"></span><span id="rtTxt">Runtime : ?</span></button>
+  <button id="profilBadge" class="extbadge" title="Profil de modele choisi (materiel detecte, raison du choix). Cliquer pour actualiser."><span class="codicon codicon-chip"></span><span id="profilTxt">Profil : ?</span></button>
 </div>
 <div id="thread" role="log" aria-label="Conversation"><div id="empty"><div class="t">${titleText}</div><div class="s">D&eacute;crivez une t&acirc;che ci-dessous. Entr&eacute;e envoie, Maj+Entr&eacute;e = nouvelle ligne.</div><div class="sugg"><button class="btn" data-sugg="Explique ce projet : structure, langage et point d&rsquo;entr&eacute;e">Expliquer ce projet</button><button class="btn" data-sugg="Ajoute des tests au projet et lance-les">Ajouter des tests</button><button class="btn" data-sugg="Corrige l&rsquo;erreur affich&eacute;e dans le panneau Probl&egrave;mes">Corriger l&rsquo;erreur du panneau Probl&egrave;mes</button><button class="btn" data-sugg="Analyse ce projet et r&eacute;sume son &eacute;tat">Analyser le projet</button></div></div></div>
 <div id="composer"><div id="ctxbar"></div><textarea id="agentInput" rows="1" placeholder="D&eacute;crivez la t&acirc;che de l&rsquo;agent..." aria-label="Message pour l&rsquo;agent"></textarea><div class="crow"><span id="hint">Entr&eacute;e pour envoyer, Maj+Entr&eacute;e pour une nouvelle ligne</span><span id="queueBadge"></span><span class="cbtns"><button class="btn" id="btnStop" disabled><span class="codicon codicon-debug-stop"></span>Arr&ecirc;ter</button><button class="btn primary" id="btnSend"><span class="codicon codicon-send"></span>Envoyer</button></span></div></div>
@@ -341,6 +342,18 @@ var skelEl = null;
 // P57(7): extensions visibles dans l'en-tete + completion "/" et "@".
 var extBadge = document.getElementById("extBadge");
 var extTxt = document.getElementById("extTxt");
+// E2-1 : profil de modele choisi (et sa raison dans l'infobulle).
+var profilBadge = document.getElementById("profilBadge");
+var profilTxt = document.getElementById("profilTxt");
+function renderProfil(d) {
+  if (!d || !profilTxt) return;
+  profilTxt.textContent = "Profil : " + (d.id || "?") +
+    (d.fenetre_sure ? " (" + d.fenetre_sure + ")" : "");
+  if (profilBadge) {
+    profilBadge.title = (d.texte || "") + (d.materiel ? "\n" + d.materiel : "");
+    profilBadge.classList.toggle("on", d.id === "externe" || d.id === "grand");
+  }
+}
 var agentSel = document.getElementById("agentSel");
 var extInfo = { summary: null, registry: null };
 var complEl = null;
@@ -461,6 +474,7 @@ input.addEventListener("input", function() {
   refreshCompl();
 });
 if (extBadge) extBadge.addEventListener("click", function() { post({ type: "refreshExtensions" }); });
+if (profilBadge) profilBadge.addEventListener("click", function() { post({ type: "refreshMateriel" }); });
 if (agentSel) agentSel.addEventListener("change", function() { post({ type: "setAgent", name: agentSel.value }); });
 if (modeSel) {
   var mbtns = modeSel.querySelectorAll("button");
@@ -1422,6 +1436,8 @@ window.addEventListener("message", function(ev) {
   else if (m.type === "tool") onToolMsg(m);
   else if (m.type === "part") onPart(m.properties || {});
   else if (m.type === "approval") renderApproval(m);
+  else if (m.type === "materiel") renderProfil({ id: m.profilId, fenetre_sure: m.fenetre,
+    texte: m.texte, materiel: m.materiel });
   else if (m.type === "actionable") setActionable(m.id);
   else if (m.type === "approvalResolved") resolveApproval(m.id, m.choice);
   else if (m.type === "approvalDone") { decided = true; addStep("approval",
@@ -1543,6 +1559,7 @@ class AgentPanel {
                 case 'refreshRuntime': this._checkRuntime(); break;
                 // P57(7): badge d'extensions et choix de l'agent.
                 case 'refreshExtensions': await this._postExtensions(); break;
+                case 'refreshMateriel': await this._postMateriel(); break;
                 case 'setAgent': this._handleAgent(msg.name); break;
                 default: break;
             }
@@ -1784,6 +1801,7 @@ class AgentPanel {
             await host.relaunch(reason || 'manual');
             if (host.serverState) this._post(Object.assign({ type: 'server' }, host.serverState()));
             await this._postExtensions();
+            await this._postMateriel();
         } catch (e) {
             let st = null;
             try { st = host.serverState ? host.serverState() : null; } catch (_) { st = null; }
@@ -1841,7 +1859,23 @@ class AgentPanel {
         }
     }
 
-    // P57(7): l'en-tete affiche "N MCP, N skills actifs" et la liste servant a
+    /**
+     * E2-1 : envoie au panneau le profil de modele choisi, sa raison et la ligne
+     * de materiel. Le moteur lit /materiel (lecture seule). Si le serveur ne
+     * repond pas, le badge reste a "Profil : ?" : aucune valeur inventee.
+     */
+    async _postMateriel() {
+        if (!this.engine || typeof this.engine.materielInfo !== 'function') return;
+        try {
+            const d = await this.engine.materielInfo();
+            if (!d) return;
+            this._post({ type: 'materiel', profilId: d.profil ? d.profil.id : null,
+                fenetre: d.profil ? d.profil.fenetre_sure : null,
+                texte: d.profilTexte || '', materiel: d.materielTexte || '' });
+        } catch (_) { /* jamais bloquant */ }
+    }
+
+    // P57(7): l'en-tete affiche "N MCP, N skills actif" et la liste servant a
     // la completion "/" et "@". Une erreur laisse le panneau intact.
     async _postExtensions() {
         if (!this.engine || typeof this.engine.extensionInfo !== 'function') return;

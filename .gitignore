@@ -72,3 +72,6 @@ sweep*.log
 # license material (private keys + issued keys)
 *.license
 license-keys/
+
+# E2-1 : profils de modele en DONNEES (le reste de data/ reste ignore)
+!sudo-agent/data/model-profiles.json
