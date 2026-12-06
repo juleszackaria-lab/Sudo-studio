@@ -226,7 +226,7 @@ function check(name, ok, detail) {
   const adm = await platform.run(ctxBe, 'admin_read', {});
   const errTxt = String(adm.error || '');
   check('7c refus hors edition : comprehensible et SANS identifiant technique',
-    adm.code === 'not_in_edition' && /pas incluse dans votre edition/.test(errTxt) &&
+    adm.code === 'not_in_edition' && /non incluse dans votre edition/.test(errTxt) &&
     errTxt.indexOf('(admin)') === -1 && errTxt.indexOf('admin') === -1, errTxt);
   be.srv.close();
 

@@ -310,7 +310,7 @@ function notInEdition(feature, ed) {
   const edition = (ed && ed.edition) ? String(ed.edition) : '';
   return {
     ok: false, code: 'not_in_edition',
-    error: label + ' n est pas incluse dans votre edition' +
+    error: label + ' : non incluse dans votre edition' +
       (edition ? ' ' + edition : '') + '. Le reste du logiciel continue de fonctionner normalement.',
   };
 }
