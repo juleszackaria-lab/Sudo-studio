@@ -720,6 +720,94 @@ async function runTurn(opts) {
     else if (log) { try { log.warn('p70 chemin rapide indisponible', { error: String((e && e.message) || e).slice(0, 160) }, corr); } catch (_) {} }
   }
 
+  // ---------------------------------------------------------------------
+  // E3-2 : EXTENSIONS A LA DEMANDE, SANS JSON, AVANT LE MODELE.
+  //
+  // Deux cas seulement, tous deux deterministes :
+  //  a) un guide MCP est ouvert pour cette session et la demande est une
+  //     reponse courte (numero, oui/non) -> le guide avance, sans modele ;
+  //  b) aucune guide ouvert, mais la demande correspond FORTEMENT a un outil
+  //     d'un serveur MCP actif -> le moteur propose des choix numerotes.
+  //
+  // Un serveur en panne rend un message francais et le tour CONTINUE (il
+  // repart sur le modele) : une extension ne bloque jamais l'agent.
+  // ---------------------------------------------------------------------
+  if (String(process.env.SUDO_E32_GUIDE === '0') !== 'true' && opts.extensionsGuide !== false) {
+    try {
+      const extGuide = require('./extensionsGuide');
+      const homeE = homeOf(opts.toolsCtx);
+      // Le guide numerote est reserve au petit profil (protocole texte guide).
+      // Les profils a outils natifs gardent leurs appels d'outils.
+      if (!extGuide.guideActif(homeE, { profile: opts.profile, extensionsGuide: opts.extensionsGuide })) {
+        throw { e32off: true };
+      }
+      let rootE = null;
+      try { rootE = fs.realpathSync(session.projectRoot); } catch (_) { rootE = session.projectRoot || null; }
+      if (homeE && rootE) {
+        const finirExt = (texteExt, codeExt, infos) => {
+          infos = infos || {};
+          if (log) {
+            try { log.info('extension sans modele', { session: sessionId, code: codeExt,
+              outil: infos.outil || null, ms: infos.ms || 0 }, corr); } catch (_) {}
+          }
+          try { onEvent({ type: 'turn.start', turnId: corr, model: '(extension)' }); } catch (_) {}
+          store.append(sessionId, { role: 'user', content: prompt });
+          store.append(sessionId, { role: 'assistant', content: texteExt });
+          try { onEvent({ type: 'message.start', role: 'assistant' }); } catch (_) {}
+          try { onEvent({ type: 'message.done', text: texteExt, aborted: false }); } catch (_) {}
+          try {
+            onEvent({ type: 'turn.done', turnId: corr, model: '(extension)',
+              messageCount: (store.get(sessionId) || { messages: [] }).messages.length,
+              aborted: false, status: 'TERMINE', reason: codeExt, filesModified: [],
+              stopReason: codeExt, text: texteExt, changes: [], declaredDone: true,
+              toolCalls: infos.execute ? 1 : 0, unresolvedErrors: [], modelCalls: 0,
+              extension: infos.execute ? { serveur: infos.serveur, outil: infos.outil, ms: infos.ms,
+                args: infos.args || {} } : null });
+          } catch (_) {}
+          return { status: 'done', model: '(extension)', runStatus: 'TERMINE',
+            code: codeExt, text: texteExt, modelCalls: 0 };
+        };
+
+        const etatGuide = extGuide.chargerEtat(homeE, sessionId);
+        // Un guide ouvert attend une REPONSE : un numero, oui/non, ou la valeur
+        // d'un champ (texte libre borne). Une reponse de plus de 200 caracteres
+        // n'est pas une reponse de guide : on rend la main au modele.
+        const reponseDeGuide = !!etatGuide && (extGuide.estReponseCourte(prompt) ||
+          etatGuide.phase === 'champs' || etatGuide.phase === 'recap') &&
+          String(prompt || '').length <= 200;
+        if (reponseDeGuide) {
+          const r = await extGuide.repondre(homeE, rootE, etatGuide, prompt,
+            { log, corr, sessionId });
+          if (r && r.ok) {
+            return finirExt(r.texte, r.execute ? 'extension_appel' : 'extension_guide', {
+              execute: !!r.execute, serveur: r.resultat && r.resultat.serveur,
+              outil: r.resultat && r.resultat.outil, ms: r.resultat && r.resultat.ms,
+              args: r.resultat && r.resultat.args });
+          }
+          if (r && !r.ok && r.etat) return finirExt(r.texte, 'extension_guide_attente', {});
+          // Etat inutilisable : on l'oublie et on laisse la main au modele.
+          extGuide.oublier(homeE, sessionId);
+        } else if (etatGuide) {
+          extGuide.oublier(homeE, sessionId);
+        }
+
+        if (!etatGuide) {
+          const d = extGuide.demarrer(homeE, { prompt: prompt, sessionId: sessionId });
+          if (d && d.demarre) {
+            if (log) {
+              try { log.info('extension proposee', { session: sessionId,
+                serveurs: (d.etat.propositions || []).map((x) => x.nom) }, corr); } catch (_) {}
+            }
+            return finirExt(d.texte, 'extension_proposee', {});
+          }
+        }
+      }
+    } catch (e) {
+      if (e && e.e32off) { /* profil a outils natifs : chemin normal */ }
+      else if (log) { try { log.warn('extensions indisponibles', { error: String((e && e.message) || e).slice(0, 160) }, corr); } catch (_) {} }
+    }
+  }
+
   const runtimeWait = opts.runtimeWait || null;
   let probe = opts.preProbe && typeof opts.preProbe === 'object' ? opts.preProbe : null;
   if (!probe) {
@@ -1820,7 +1908,14 @@ async function toolsTurn(base, session, toolsCtx) {
         journal('info', 'extensions compactes (contexte court)', {
           ctx: ctxTokens, min: EXT_MIN_CTX, chars: comp.text.length, badge: comp.counts && comp.counts.label });
       } else {
-        journal('info', 'extensions omises (aucune extension dans le projet)', { ctx: ctxTokens });
+        // E3-2 : une omission n'est jamais muette ni trompeuse. On dit POURQUOI
+        // (aucune extension configuree) et l'interface reprend ce motif.
+        let resume = { mcpEnabled: 0, skillsActive: 0, mcp: 0, skills: 0, label: '0 MCP, 0 skill actif' };
+        try { resume = extMod.summary(home, root) || resume; } catch (_) { /* garde le defaut */ }
+        journal('info', 'extensions omises : aucune extension active (0 MCP, 0 skill)', {
+          ctx: ctxTokens, min: EXT_MIN_CTX, mcp: resume.mcp || 0, skills: resume.skills || 0,
+          raison: 'aucune extension configuree pour ce projet',
+        });
       }
     } catch (e) {
       journal('warn', 'extensions illisibles', { error: String((e && e.message) || e).slice(0, 120) });
@@ -1854,6 +1949,31 @@ async function toolsTurn(base, session, toolsCtx) {
     } catch (_) { /* la mention ne casse jamais le tour */ }
   }
   if (mention) journal('info', 'mention resolue', { kind: mention.kind, name: mention.name });
+
+  // E3-2 : SKILL CHOISI PAR LE MOTEUR (aucune mention). Seul le nom et une
+  // ligne etaient dans le contexte ; le corps n'entre ici que pour CETTE tache,
+  // borne a 25 % de la fenetre reelle.
+  if (!mentionText) {
+    try {
+      const choix = skillsMod.matchSkill(home, root, base.prompt);
+      if (choix) {
+        const charge = skillsMod.loadSkillPourTache(home, root, choix.scope + '/' + choix.nom,
+          { fenetreJetons: ctxTokens });
+        if (charge && charge.ok) {
+          mentionText = 'SKILL ' + charge.scope + '/' + charge.name +
+            ' (choisi par le moteur pour cette tache)\n' + charge.text;
+          journal('info', 'skill choisi par le moteur', { name: charge.name, score: choix.score,
+            fenetre: ctxTokens, budget: charge.budget, chars: charge.text.length,
+            tronque: !!charge.tronque });
+        } else {
+          journal('warn', 'skill choisi illisible', { name: choix.scope + '/' + choix.nom,
+            code: (charge && charge.code) || 'error' });
+        }
+      }
+    } catch (e) {
+      journal('warn', 'skill matching indisponible', { error: String((e && e.message) || e).slice(0, 120) });
+    }
+  }
 
   const sessionRulesMap = (toolsCtx && toolsCtx.sessionRules) || new Map();
   if (!sessionRulesMap.has(sessionId)) sessionRulesMap.set(sessionId, new Set());

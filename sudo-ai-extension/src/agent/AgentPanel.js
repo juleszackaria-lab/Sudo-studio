@@ -364,6 +364,10 @@ function setExtensions(summary, registry) {
   if (summary) {
     extInfo.summary = summary;
     if (extTxt) extTxt.textContent = summary.label || (summary.mcpEnabled + " MCP, " + summary.skillsActive + " skill");
+    // E3-2 : a zero, l'en-tete explique pourquoi quand le moteur le sait.
+    if (extTxt && summary.raison && !(summary.mcpEnabled || summary.skillsActive)) {
+      extBadge && (extBadge.title = "Extensions : " + summary.raison);
+    }
     if (extBadge) {
       if ((summary.mcpEnabled || 0) + (summary.skillsActive || 0) > 0) extBadge.classList.add("on");
       extBadge.title = (summary.mcpEnabled || 0) + " serveur(s) MCP actif(s), " + (summary.skillsActive || 0)

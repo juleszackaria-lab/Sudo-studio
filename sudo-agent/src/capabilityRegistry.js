@@ -238,8 +238,35 @@ function platformDomains() {
 }
 
 /** Texte de " que sais-tu faire ? ", genere depuis le registre. */
+// E3-2 : les extensions REELLEMENT branchees entrent dans la reponse a
+// "que sais-tu faire ?". Les outils MCP y sont enregistres DYNAMIQUEMENT
+// (un outil qui vient d'un serveur n'est pas ecrit en dur dans le registre).
+function extensionsSection(ext) {
+  if (!ext) return [];
+  const lignes = [];
+  const mcp = Array.isArray(ext.mcp) ? ext.mcp.filter((m) => m && m.enabled) : [];
+  for (const m of mcp) {
+    const outils = Array.isArray(m.tools) ? m.tools : [];
+    const noms = outils.slice(0, 8).map((t) => (typeof t === 'string' ? t : (t && t.name) || '')).filter(Boolean);
+    lignes.push('- MCP ' + m.name + (m.distant ? ' (distant)' : ' (local)') + ' : ' +
+      (outils.length ? outils.length + ' outil(s) - ' + noms.join(', ') : 'outils inconnus (pas encore branche)'));
+  }
+  const skills = Array.isArray(ext.skills) ? ext.skills.filter((s) => s && s.active) : [];
+  for (const s of skills) {
+    lignes.push('- Skill ' + s.name + ' : ' + String(s.description || 'sans description').slice(0, 110));
+  }
+  if (!lignes.length) return [];
+  return ['', 'Extensions actives (appelees a la demande, sans JSON : le moteur propose des choix numerotes) :']
+    .concat(lignes);
+}
+
 function helpText(opts) {
   opts = opts || {};
+  let ext = opts.extensions || null;
+  if (!ext && (opts.home || opts.root)) {
+    try { ext = require('./extensions').inventory(opts.home, opts.root); } catch (_) { ext = null; }
+  }
+  const extLignes = extensionsSection(ext);
   const apprOf = (c) => (c.approbation === 'aucune' ? ''
     : (c.approbation === 'si_destructif' ? ' (approbation demandee avant d agir)'
       : ' (confirmation exigee)'));
@@ -253,6 +280,7 @@ function helpText(opts) {
     .concat(lignes)
     .concat(['', 'Fonctions du logiciel (resultat lu, jamais invente) :'])
     .concat(plat)
+    .concat(extLignes)
     .concat(['', 'Tout le reste (explication, code, redaction) passe par le modele, ' +
       'et le moteur verifie ensuite sur le disque.']).join('\n');
 }
@@ -280,4 +308,5 @@ function matchTargetless(text) {
   return null;
 }
 
-module.exports = { CAPABILITIES, PLATFORM, get, ids, platform, platformDomains, helpText, matchTargetless };
+module.exports = { CAPABILITIES, PLATFORM, get, ids, platform, platformDomains, helpText,
+  extensionsSection, matchTargetless };

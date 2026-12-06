@@ -170,6 +170,87 @@ const PRESETS = [
   },
 ];
 
+// ---------------------------------------------------------------------------
+// E3-2 : MCP DISTANT - conditions d'usage, dites en francais.
+//
+// Un serveur MCP http(s) n'a de sens que si (a) le mode etanche est desactive
+// et (b) l'ordinateur a Internet. Le client ne tente donc AUCUNE connexion
+// avant d'avoir verifie les deux, et renvoie un message clair sinon. Les deux
+// sondes sont injectables (setNetProbe / setSealedProbe) pour les tests hors
+// ligne.
+// ---------------------------------------------------------------------------
+let netProbeFn = null;   // async () -> true|false  (Internet joignable)
+let sealedProbeFn = null; // () -> true|false (mode etanche actif)
+
+function setNetProbe(fn) { netProbeFn = fn; }
+function setSealedProbe(fn) { sealedProbeFn = fn; }
+
+function sealedNow(home) {
+  if (typeof sealedProbeFn === 'function') {
+    try { return sealedProbeFn() === true; } catch (_) { /* repli */ }
+  }
+  // 1. l'etat ecrit dans le dossier agent (le produit y ecrit sealed_mode.json)
+  try {
+    const j = readJsonFile(path.join(agentDir(home), 'sealed_mode.json'));
+    if (j && typeof j.sealed_mode === 'boolean') return j.sealed_mode;
+  } catch (_) { /* ignore */ }
+  // 2. la variable d'environnement du produit
+  const env = String(process.env.SUDO_SEALED_MODE || '').toLowerCase();
+  if (env === '1' || env === 'true') return true;
+  // 3. le garde reseau global, s'il est installe dans ce processus
+  try { return require('./utils/netGuard').isSealed() === true; } catch (_) { return false; }
+}
+
+// Internet : on demande a la sonde injectee, sinon on tente une poignee de
+// main TCP courte vers une adresse publique. Aucune donnee n'est envoyee.
+async function hasInternet(timeoutMs) {
+  if (typeof netProbeFn === 'function') {
+    try { return (await netProbeFn()) === true; } catch (_) { return false; }
+  }
+  const net = require('net');
+  const host = '1.1.1.1';
+  const port = 443;
+  const ms = Math.max(200, Number(timeoutMs) || 1500);
+  return new Promise((resolve) => {
+    let done = false;
+    const sock = net.connect({ host, port });
+    const finish = (ok) => {
+      if (done) return;
+      done = true;
+      try { sock.destroy(); } catch (_) {}
+      resolve(ok);
+    };
+    sock.setTimeout(ms);
+    sock.once('connect', () => finish(true));
+    sock.once('timeout', () => finish(false));
+    sock.once('error', () => finish(false));
+  });
+}
+
+/**
+ * Verifie qu'un serveur MCP distant peut etre utilise MAINTENANT.
+ * Retourne { ok:true } ou { ok:false, code, error } (message francais).
+ */
+async function remotePreflight(home, name, cfg) {
+  if (!isHttpCfg(cfg)) return { ok: true };
+  const local = isLocalhostUrl(cfg.url);
+  if (local) return { ok: true }; // un serveur http local reste utilisable hors ligne
+  if (sealedNow(home)) {
+    return { ok: false, code: 'sealed',
+      error: 'serveur MCP distant refuse : le mode etanche est actif. ' +
+        'Desactivez-le (Administration > Politiques) pour utiliser ' + oneLineName(name) + '.' };
+  }
+  const online = await hasInternet(cfg.timeoutMs);
+  if (!online) {
+    return { ok: false, code: 'offline',
+      error: 'serveur MCP distant injoignable : aucune connexion Internet detectee. ' +
+        oneLineName(name) + ' reste configure ; les serveurs MCP locaux, eux, fonctionnent hors ligne.' };
+  }
+  return { ok: true };
+}
+
+function oneLineName(n) { return String(n || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64) || 'ce serveur'; }
+
 function presets() {
   return PRESETS.map((p) => ({
     id: p.id, label: p.label, note: p.note,
@@ -324,6 +405,25 @@ function policyFile(home) {
 function loadPolicy(home) {
   const d = readJsonFile(policyFile(home));
   return d && typeof d.allowed === 'object' && d.allowed ? d.allowed : {};
+}
+
+// E3-2 : l'exemple livre (et la page Agent Extensions) doit pouvoir AJOUTER
+// une entree a la liste d'autorisation. Ecriture atomique, jamais de secret.
+function savePolicy(home, allowed) {
+  const dir = agentDir(home);
+  try { fs.mkdirSync(dir, { recursive: true }); } catch (_) {}
+  const p = policyFile(home);
+  const tmp = p + '.tmp-' + process.pid;
+  fs.writeFileSync(tmp, JSON.stringify({ allowed: allowed || {} }, null, 2) + '\n', 'utf8');
+  fs.renameSync(tmp, p);
+  return p;
+}
+
+function allowServer(home, server, tools) {
+  const allowed = loadPolicy(home);
+  allowed[server] = tools === undefined || tools === '*' ? '*' : (Array.isArray(tools) ? tools : [String(tools)]);
+  savePolicy(home, allowed);
+  return allowed[server];
 }
 
 function isAllowed(home, server, tool) {
@@ -492,6 +592,15 @@ function reapIdle(journal) {
 }
 
 async function connectHttp(home, serverName, cfg, journal) {
+  // E3-2 : conditions dites AVANT toute connexion (see remotePreflight).
+  const pre = await remotePreflight(home, serverName, cfg);
+  if (!pre.ok) {
+    if (journal) journal('mcp distant refuse (' + pre.code + '): ' + serverName);
+    const err = new Error(pre.error);
+    err.code = pre.code;
+    err.french = pre.error;
+    throw err;
+  }
   const client = { name: serverName, home: String(home || ''), http: true, httpCfg: cfg,
     sessionId: null, seq: 0, lastUsed: Date.now(), tools: null };
   if (journal) journal('mcp connexion (http): ' + serverName + ' ' + safeUrl(cfg.url));
@@ -557,6 +666,10 @@ async function connect(home, serverName, journal) {
     shell: false,
   });
   const client = { name: serverName, home: String(home || ''), child, buf: '', seq: 0, pending: {}, lastUsed: Date.now(), tools: null };
+  // E3-2 : le delai du serveur (cfg.timeoutMs) s'applique AUSSI a la poignee
+  // de main et a tools/list. Un serveur muet rend donc la main au lieu de
+  // bloquer l'agent pendant le delai par defaut.
+  client.timeoutMs = Number.isFinite(cfg.timeoutMs) ? cfg.timeoutMs : undefined;
   child.stdout.on('data', (d) => onData(client, d, journal));
   child.stderr.on('data', (d) => { if (journal) journal('mcp stderr ' + serverName + ': ' + String(d).slice(0, 300)); });
   child.on('error', (e) => {
@@ -572,9 +685,9 @@ async function connect(home, serverName, journal) {
     protocolVersion: '2024-11-05',
     capabilities: {},
     clientInfo: { name: 'sudo-agent', version: '0.1.0' },
-  });
+  }, client.timeoutMs);
   try { client.child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n'); } catch (_) {}
-  const listed = await sendReq(client, 'tools/list', {});
+  const listed = await sendReq(client, 'tools/list', {}, client.timeoutMs);
   client.tools = Array.isArray(listed && listed.tools) ? listed.tools : [];
   return client;
 }
@@ -582,7 +695,15 @@ async function connect(home, serverName, journal) {
 async function listTools(home, serverName, journal) {
   const c = await connect(home, serverName, journal);
   c.lastUsed = Date.now();
-  return c.tools || [];
+  const tools = c.tools || [];
+  // E3-2 : les outils REELLEMENT declares par le serveur sont enregistres.
+  // C'est ce qui permet au registre des capacites ("que sais-tu faire ?") et a
+  // la proposition numerotee de connaitre les outils sans redemarrer le serveur.
+  try {
+    const noms = tools.map((t) => String((t && t.name) || '')).filter(Boolean);
+    if (noms.length) setExposed(home, serverName, noms);
+  } catch (_) { /* l'enregistrement ne casse jamais un branchement */ }
+  return tools;
 }
 
 function textOf(result) {
@@ -622,9 +743,10 @@ function disconnectAll(journal) {
 module.exports = {
   PRESETS, presets, isEnabled, setEnabled, setToolDecision, toolDecision, exposedTools, setExposed,
   toMcpServersJson, importMcpServersJson, readToolsState, toolsStateFile, TOOL_DECISIONS,
-  agentDir, loadConfig, saveConfig, policyFile, loadPolicy, isAllowed,
+  agentDir, loadConfig, saveConfig, policyFile, loadPolicy, isAllowed, savePolicy, allowServer,
   validateServerConfig, describeServer, testServer,
   connect, listTools, callTool, disconnectAll, textOf,
   setMcpSpawn, _clients: clients,
   isHttpCfg, parseSseResponses, safeUrl,
+  remotePreflight, hasInternet, sealedNow, setNetProbe, setSealedProbe,
 };

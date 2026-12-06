@@ -161,9 +161,81 @@ function activeSkillsText(home, projectRoot) {
   return { text: head + '\n' + parts.join('\n'), used, skipped };
 }
 
+// ---------------------------------------------------------------------------
+// E3-2 : SKILLS A LA DEMANDE, BORNES PAR LA FENETRE.
+//
+// 1. Le contexte ne recoit que NOM + UNE LIGNE (activeSkillsText ci-dessus).
+// 2. Le texte complet n'est charge que pour la tache ou le skill est choisi :
+//    - par l'utilisateur ("@revue-cahier" ou skill_load),
+//    - ou par CORRESPONDANCE du moteur (matchSkill ci-dessous).
+// 3. Un skill ne prend JAMAIS plus de 25 % de la fenetre reelle : le budget en
+//    caracteres est calcule depuis la fenetre en jetons (4 caracteres/jeton,
+//    estimation prudente) et non depuis une constante.
+// ---------------------------------------------------------------------------
+function budgetSkill(fenetreJetons) {
+  const jetons = Number(fenetreJetons);
+  if (!Number.isFinite(jetons) || jetons <= 0) return MAX_INJECT_PER_SKILL; // inconnu : plafond historique
+  const quart = Math.floor(jetons * 0.25);
+  return Math.max(400, Math.min(MAX_INJECT_PER_SKILL, quart * 4));
+}
+
+const STOP_MOTS = ['le', 'la', 'les', 'un', 'une', 'des', 'de', 'du', 'ce', 'cette', 'sur', 'pour',
+  'dans', 'avec', 'et', 'ou', 'en', 'au', 'aux', 'mon', 'ma', 'mes', 'the', 'je', 'tu', 'peux',
+  'veux', 'fais', 'fait', 'utilise', 'stp', 'moi'];
+
+function plierTexte(texte) {
+  return String(texte || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+}
+
+function motsCles(texte) {
+  return String(texte || '').toLowerCase()
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9_ -]+/g, ' ')
+    .split(/\s+/)
+    .filter((t) => t && t.length > 2 && STOP_MOTS.indexOf(t) === -1);
+}
+
+/**
+ * Choisit le skill actif qui correspond le mieux a la demande (moteur seul,
+ * aucun modele). Retourne { nom, score } ou null. Un score minimum est exige :
+ * mieux vaut ne rien charger que saturer le contexte avec un skill hors sujet.
+ */
+function matchSkill(home, projectRoot, demande, opts) {
+  const o = opts || {};
+  const cible = motsCles(demande);
+  if (!cible.length) return null;
+  const seuil = Number.isFinite(o.seuil) ? o.seuil : 2;
+  let best = null;
+  const demandePliee = plierTexte(demande);
+  for (const s of listSkills(home, projectRoot)) {
+    if (!s.active || s.broken) continue;
+    if (o.exclude && o.exclude.indexOf(s.scope + '/' + s.name) !== -1) continue;
+    // Si l'utilisateur NOMME le skill, on ne le charge pas d'office : il passe
+    // par la mention @nom ou par l'outil skill_load, et le modele decide.
+    // Le moteur ne charge que ce que la demande evoque SANS le nommer.
+    if (plierTexte(s.name).length > 2 && demandePliee.indexOf(plierTexte(s.name)) !== -1) continue;
+    const mots = motsCles(s.name + ' ' + (s.description || ''));
+    let score = 0;
+    for (const t of cible) if (mots.indexOf(t) !== -1) score += 1;
+    if (score >= seuil && (!best || score > best.score)) best = { nom: s.name, scope: s.scope, score };
+  }
+  return best;
+}
+
+/**
+ * Charge UN skill pour UNE tache, dans le budget de la fenetre.
+ * Retourne { ok, name, scope, text, tronque, budget, fenetre }.
+ */
+function loadSkillPourTache(home, projectRoot, nom, opts) {
+  const o = opts || {};
+  const r = loadSkillText(home, projectRoot, nom, { maxChars: budgetSkill(o.fenetreJetons) });
+  if (!r.ok) return r;
+  return Object.assign({}, r, { budget: budgetSkill(o.fenetreJetons), fenetre: o.fenetreJetons || null });
+}
+
 // P54-2: full instructions of ONE skill, on demand (name may be "scope/name"
 // or just the name, project scope first). Returns { ok, name, scope, text }.
-function loadSkillText(home, projectRoot, name) {
+function loadSkillText(home, projectRoot, name, opts) {
   const raw = String(name || '').trim();
   if (!raw) return { ok: false, code: 'bad_args', error: 'skill: name requis.' };
   let wantScope = '';
@@ -184,8 +256,13 @@ function loadSkillText(home, projectRoot, name) {
   const sm = skillMeta(hit.name, rf.text);
   if (!sm.ok) return { ok: false, code: sm.code, error: 'skill invalide.' };
   let body = sm.meta.body.trim();
-  if (body.length > MAX_INJECT_PER_SKILL) body = body.slice(0, MAX_INJECT_PER_SKILL) + '\n[...tronque...]';
-  return { ok: true, name: hit.name, scope: hit.scope, text: body };
+  // E3-2 : plafond = min(constante, budget demande) ; 25 % de la fenetre quand
+  // le budget est fourni par l'appelant.
+  const cap = Math.min(MAX_INJECT_PER_SKILL,
+    Number.isFinite((opts || {}).maxChars) && (opts || {}).maxChars > 0 ? (opts || {}).maxChars : MAX_INJECT_PER_SKILL);
+  let tronque = false;
+  if (body.length > cap) { body = body.slice(0, cap) + '\n[...tronque...]'; tronque = true; }
+  return { ok: true, name: hit.name, scope: hit.scope, text: body, tronque, cap };
 }
 
 // ---- import (preview then activate) --------------------------------------
@@ -387,7 +464,7 @@ function deleteSkill(home, projectRoot, scope, name) {
 }
 
 module.exports = {
-  loadSkillText,
+  loadSkillText, loadSkillPourTache, matchSkill, budgetSkill,
   globalDir, projectDir, stagingDir, validName,
   listSkills, setActive, activeSkillsText,
   previewImport, activateStaged, discardStaged, listStaged, deleteSkill,

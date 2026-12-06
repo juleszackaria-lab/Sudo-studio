@@ -159,6 +159,13 @@ function summary(home, root) {
     commands: inv.commands.length,
     agents: inv.agents.filter((a) => !a.builtin).length,
     label: mcpOn + ' MCP, ' + skOn + ' skill' + (skOn > 1 ? 's' : '') + ' actif' + (skOn > 1 ? 's' : ''),
+    // E3-2 : quand il n y a rien, l'interface dit POURQUOI au lieu d'afficher
+    // un zero muet (meme texte que le journal).
+    raison: (mcpOn + skOn) === 0
+      ? (inv.mcp.length + inv.skills.length === 0
+        ? 'aucune extension configuree pour ce projet'
+        : 'extensions presentes mais desactivees')
+      : '',
     rules: inv.rules,
   };
 }

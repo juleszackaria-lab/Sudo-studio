@@ -226,7 +226,8 @@ function tryHandle(input) {
   // registre, traitees ici, 0 appel modele.
   const tless = registry.matchTargetless(prompt);
   if (tless === 'help') {
-    return report('TERMINE', registry.helpText(), { capability: 'help', timing: t.finish(), modelCalls: 0 });
+    return report('TERMINE', registry.helpText({ home: input.home || null, root: input.root || null }),
+      { capability: 'help', timing: t.finish(), modelCalls: 0 });
   }
   if (tless === 'resume') {
     const last = LAST_CKPT.get(sid);
