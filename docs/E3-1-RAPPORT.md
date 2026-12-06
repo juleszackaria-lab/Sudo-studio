@@ -180,4 +180,27 @@ message. Le jalon `npm test` a ete lance par le moteur et a passe.
 
 ## 13. Commit, CI et paquet
 
-Voir la ligne de suivi en fin de session.
+| Element | Valeur |
+|---|---|
+| Commit `main` | **`51f941b`** |
+| `00 - Test suite` | **succes** (`47679690474`, relance `47679687995`) |
+| `01 - Build Backend EXE` | **succes** `47679693099` |
+| `02 - Build Runtime` | **succes** `47679695613` |
+| Pins packager | `BACKEND_RUN_ID=47679693099`, `RUNTIME_RUN_ID=47679695613`, `SUDO_STUDIO_REF=51f941b...` |
+| Paquet | run **`47681279026`** : job `build` **succes** |
+| Installateur | `SudoStudio-Installer.zip` - 380 979 335 o, artefact `16001571374`, SHA256 `108e4a549bc30f86fec928e16c5cd63e04c8706be96b3d2e75cebbaeb42c04b6` |
+| Portable | `SudoStudio-Portable.zip` - 440 325 081 o, artefact `16001277432`, SHA256 `a812139463e902b37d838c895078f6258a37df4909c1ec8ca32c4ddc1a6a1761` |
+| Garde-fous du paquet | `[GATE-PASS]` P46-9 (aucun secret), P46-8a (2807 fichiers intacts apres installation), P46-8b (desinstallation propre) |
+| Fumees du paquet | installation Windows + agent e2e : **succes** ; captures : **succes** ; panneaux : **16/16 sur les deux chemins** |
+
+### Incidents du paquet, dits franchement
+
+1. **Job « P35 panel render » rouge** : les 16/16 panneaux passent, mais l'etape
+   `start.bat PHASE 5 + hidden launch` echoue avec `no editor window titled Sudo Studio after
+   hidden launch`. Reproduit **deux fois** sur ce paquet, alors qu'il passait sur le paquet
+   precedent (`f69bd0c`). Aucun code de E2-3/E3-1 ne touche l'editeur, `start.bat` ni
+   `launch_hidden.vbs` : **cause non identifiee**, a traiter en E3-2 avant de considerer ce
+   paquet comme une version de reference.
+2. Le job `build` (l'installateur et le portable) est vert, et la fumee d'installation +
+   agent e2e est verte : **le produit s'installe et l'agent fonctionne** ; c'est le demarrage
+   *cache* de l'editeur qui n'a pas ete observe dans le runner.
