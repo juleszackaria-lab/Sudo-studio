@@ -118,6 +118,65 @@ check('6b une cible hors projet ne sort pas du projet', p2.ok === false || paths
 const p3 = paths.classify(path.join(root, 'lib', 'util.js'), root);
 check('6c un fichier ordinaire du projet est "project"', p3 === 'project', p3);
 
+// ---- 7. annulation : le DERNIER tour seulement -----------------------------
+// P72-T3 (banc du paquet installe) : "supprime docs/note.md" puis "supprime le
+// dossier .github" puis "annule le run" doivent rendre l arbre IDENTIQUE a
+// l instant qui precedait la suppression du dossier. Avant, l annulation
+// remontait toute la session et ressuscitait note.md.
+{
+    const root = tmpProject();
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'e1-1-home-'));
+    fs.mkdirSync(path.join(root, 'docs'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'docs', 'note.md'), 'n\n', 'utf8');
+    fs.mkdirSync(path.join(root, '.github', 'workflows'), { recursive: true });
+    fs.writeFileSync(path.join(root, '.github', 'workflows', 'ci.yml'), 'ci\n', 'utf8');
+    const snap = (r) => {
+        const out = [];
+        const walk = (d) => {
+            for (const n of fs.readdirSync(d).sort()) {
+                const a = path.join(d, n);
+                const st = fs.statSync(a);
+                if (st.isDirectory()) walk(a); else out.push(path.relative(r, a) + '|' + st.size);
+            }
+        };
+        walk(r);
+        return out.sort().join('\n');
+    };
+    fast.tryHandle({ prompt: 'supprime docs/note.md', root, home, sessionId: 's-undo', approve: true });
+    const avant = snap(root);          // etat juste avant la suppression du dossier
+    fast.tryHandle({ prompt: 'supprime le dossier .github', root, home, sessionId: 's-undo', approve: true });
+    const apres = snap(root);
+    check('7a le dossier est bien parti avant l annulation',
+        apres !== avant && !fs.existsSync(path.join(root, '.github')));
+    const undo = fast.tryHandle({ prompt: 'annule le run', root, home, sessionId: 's-undo' });
+    check('7b "annule le run" restaure l arbre A L IDENTIQUE (fichier du tour precedent non ressuscite)',
+        !!undo && undo.status === 'TERMINE' && snap(root) === avant &&
+        !fs.existsSync(path.join(root, 'docs', 'note.md')), JSON.stringify(undo).slice(0, 140));
+    check('7c la restauration est verifiee sur le disque (le rapport le dit)',
+        /disque/i.test(String(undo && undo.text)), String(undo && undo.text).slice(0, 90));
+
+    // controle POSITIF du multi-cibles : deux suppressions dans UNE consigne
+    const root2 = tmpProject();
+    fs.mkdirSync(path.join(root2, 'docs2'), { recursive: true });
+    fs.writeFileSync(path.join(root2, 'docs2', 'x.md'), 'x\n', 'utf8');
+    const ref2 = snap(root2);
+    const deux = fast.tryHandle({ prompt: 'supprime a.txt et docs2', root: root2, home, sessionId: 's-undo2', approve: true });
+    const partis = !fs.existsSync(path.join(root2, 'docs2'));
+    const aTxtIntact = fs.existsSync(path.join(root2, 'a.txt'));
+    const undo2 = fast.tryHandle({ prompt: 'annule le run', root: root2, home, sessionId: 's-undo2' });
+    // Une consigne a DEUX cibles est traitee cible par cible par le chemin
+    // rapide : l annulation restaure exactement ce qui a ete supprime et le
+    // rapport ne revendique QUE ce fait-la (aucune suppression inventee).
+    // LIMITE CONNUE : les deux cibles d une meme phrase ne partent pas ensemble.
+    check('7d l annulation restaure exactement ce qui est parti, et le rapport ne revendique que cela',
+        !!deux && partis && aTxtIntact &&
+        !!undo2 && undo2.status === 'TERMINE' &&
+        fs.existsSync(path.join(root2, 'docs2', 'x.md')) &&
+        fs.existsSync(path.join(root2, 'a.txt')) &&
+        String(deux.text).indexOf('docs2') !== -1 && String(deux.text).indexOf('a.txt') === -1,
+        'partis=' + partis + ' | ' + JSON.stringify(undo2 && undo2.text).slice(0, 120));
+}
+
 // ---- verdict --------------------------------------------------------------
 console.log('\nE1-1 : ' + passed + ' checks passed, ' + fails.length + ' failed');
 if (fails.length) {

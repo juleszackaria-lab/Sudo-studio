@@ -37,13 +37,25 @@ const LAST_CKPT = new Map();
 // E1-1 : un run peut supprimer PLUSIEURS cibles ("supprime .github, puis docs").
 // "annule le run" doit restaurer l arborescence a l identique, donc TOUS les
 // points de retour du run, du plus recent au plus ancien.
-const RUN_CKPTS = new Map();   // sid -> [{ dir, manifest, rel }]
+const RUN_CKPTS = new Map();   // sid -> [{ dir, manifest, rel, turn }]
+// P72-T3 : "annule le run" annule LE RUN, pas toute la session. Un tour = une
+// consigne ; une reponse "oui"/"non"/"annule" reste dans le tour en cours. Sans
+// ce marquage, annuler la suppression du .github restaurait aussi le fichier
+// supprime au tour precedent : l arborescence n etait plus identique.
+let TURN_SEQ = 0;
+const TURN_OF = new Map();     // sid -> numero du tour courant
+function turnOf(sid, prompt) {
+  const txt = String(prompt || '');
+  const suite = CONFIRM_RE.test(txt) || CANCEL_RE.test(txt) || UNDO_RE.test(txt);
+  if (!suite || !TURN_OF.has(sid)) TURN_OF.set(sid, ++TURN_SEQ);
+  return TURN_OF.get(sid);
+}
 function rememberCkpt(sid, dir, manifest) {
   if (!dir || !manifest) return;
   const cur = RUN_CKPTS.get(sid) || [];
-  cur.push({ dir, manifest, rel: manifest.rel });
+  cur.push({ dir, manifest, rel: manifest.rel, turn: TURN_OF.get(sid) || 0 });
   RUN_CKPTS.set(sid, cur);
-  LAST_CKPT.set(sid, { dir, manifest });
+  LAST_CKPT.set(sid, { dir, manifest, turn: TURN_OF.get(sid) || 0 });
 }
 const PROTECT_CONFIRM_RE = /\b(je confirme|confirme la suppression|je confirme la suppression)\b/i;
 // E1-1 : une CONFIRMATION est un mot SEUL ("oui", "ok", "supprime"...). Avant,
@@ -206,6 +218,9 @@ function tryHandle(input) {
   const t = timing.start();
   const prompt = String(input.prompt || '');
   const sid = input.sessionId || 'session';
+  // P72-T3 : chaque consigne ouvre un tour (les suites de dialogue restent dans
+  // le meme tour) : "annule le run" ne remonte pas plus loin.
+  turnOf(sid, prompt);
 
   // E1-1 : capacites SANS cible (aide, annulation, reprise). Reconnues par le
   // registre, traitees ici, 0 appel modele.
@@ -236,7 +251,12 @@ function tryHandle(input) {
     const pile = (RUN_CKPTS.get(sid) || []).slice();
     const last = LAST_CKPT.get(sid);
     if (!pile.length && !last) return report('ECHEC', 'Aucun point de retour pour cette session : rien a annuler.');
-    const cibles = pile.length ? pile : [{ dir: last.dir, manifest: last.manifest }];
+    // P72-T3 : seulement les cibles du DERNIER tour (une consigne peut en
+    // supprimer plusieurs : elles sont annulees ensemble).
+    const turnMax = pile.reduce((m, c) => Math.max(m, c.turn || 0), 0);
+    const duTour = pile.filter((c) => (c.turn || 0) === turnMax);
+    const cibles = duTour.length ? duTour.slice()
+      : (last ? [{ dir: last.dir, manifest: last.manifest }] : []);
     const faits = [];
     const echecs = [];
     // Du plus recent au plus ancien : on remet l arborescence dans son etat d avant.
@@ -248,8 +268,17 @@ function tryHandle(input) {
         echecs.push(String((cibles[i].manifest && cibles[i].manifest.rel) || '?'));
       }
     }
-    RUN_CKPTS.delete(sid);
-    LAST_CKPT.delete(sid);
+    // On ne retire de la pile que les cibles restaurees : les tours precedents
+    // restent annulables un par un, et LAST_CKPT suit ce qui reste.
+    const restants = pile.filter((c) => cibles.indexOf(c) === -1);
+    if (restants.length) {
+      RUN_CKPTS.set(sid, restants);
+      const dernier = restants[restants.length - 1];
+      LAST_CKPT.set(sid, { dir: dernier.dir, manifest: dernier.manifest, turn: dernier.turn });
+    } else {
+      RUN_CKPTS.delete(sid);
+      LAST_CKPT.delete(sid);
+    }
     const liste = faits.length ? ('"' + faits.join('", "') + '"') : 'aucune cible';
     return report(echecs.length ? 'PARTIEL' : 'TERMINE',
       echecs.length
