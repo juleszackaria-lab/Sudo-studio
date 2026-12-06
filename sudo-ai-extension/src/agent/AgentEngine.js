@@ -229,6 +229,7 @@ class AgentEngine extends EventEmitter {
         this._leg('step', { phase: 'start', message: 'Tour en cours...' });
         let fullText = '';
         let doneText = null;
+        this._lastMsgText = '';
         this._startPoll(sid);
         let turnDone = null;
         try {
@@ -257,11 +258,26 @@ class AgentEngine extends EventEmitter {
         // P65-A1: "retryable" vient du moteur (tour sans reponse utilisable) :
         // l'interface affiche alors un bouton Reessayer. Aucun statut n'est
         // invente ici, on ne fait que transporter le fait.
+        const changes = (turnDone && Array.isArray(turnDone.changes)) ? turnDone.changes : [];
+        const proposals = (turnDone && Array.isArray(turnDone.proposals)) ? turnDone.proposals : [];
         const d = { status: (turnDone && turnDone.status) || 'PARTIEL',
-            reason: (turnDone && turnDone.reason) || '', reply: doneText != null ? doneText : fullText,
-            sessionId: sid, filesModified, filesRead, turns: 1, mode,
+            reason: (turnDone && turnDone.reason) || '',
+            reply: (doneText != null && String(doneText).trim()) ? doneText
+                : (String(this._lastMsgText || '').trim() ? this._lastMsgText : fullText),
+            sessionId: sid, filesModified, filesRead, changes, proposals, turns: 1, mode,
             retryable: !!(turnDone && turnDone.retryable),
             unresolved: (turnDone && turnDone.unresolvedErrors) || [] };
+        // E1-2 : INVARIANT D'AFFICHAGE. Un tour TERMINE doit avoir un texte
+        // final visible ; sinon c'est un ECHEC explicite (et reessayable), pas
+        // un "Build termine" muet. L'interface ne peut pas afficher une reussite
+        // vide : la regle est tenue ici, pour tous les panneaux.
+        if (d.status === 'TERMINE' && !String(d.reply || '').trim()) {
+            d.status = 'ECHEC';
+            d.reason = 'REPONSE_VIDE';
+            d.reply = 'ECHEC : le moteur a termine sans aucune reponse a afficher. '
+                + 'Relancez la demande (bouton Reessayer) : une reussite muette n\'est pas une reponse.';
+            d.retryable = true;
+        }
         this._raw('turn', { phase: 'end', sessionId: sid, mode, status: d.status });
         this._leg('step', { phase: 'end',
             message: ok ? 'Termine.' : ('Termine : ' + (d.reason || 'partiel') + '.') });
@@ -300,6 +316,10 @@ class AgentEngine extends EventEmitter {
             this._raw('delta', { text: o.text, sessionId: sid });
             this._leg('delta', { text: o.text });
         } else if (type === 'message.done' && typeof o.text === 'string') {
+            // E1-2 : ce texte est la REPONSE. Il est retenu meme si aucun
+            // message.delta n'a ete diffuse (calcul, audit, chemin rapide,
+            // plateforme) : c'est ce qui manquait a l'ecran.
+            if (o.text) this._lastMsgText = o.text;
             // P73-A (cause racine D1) : le calcul deterministe, l'audit, le
             // chemin rapide et les fonctions de plateforme n'envoient AUCUN
             // message.delta : leur reponse existe seulement ici. L'ancien code
@@ -311,6 +331,13 @@ class AgentEngine extends EventEmitter {
             }
             this._sseText = '';
             this._raw('delta', { text: '', done: true, sessionId: sid });
+        } else if (type === 'file.change') {
+            // E1-2 : le moteur annonce chaque changement de fichier PENDANT le
+            // tour. Le panneau tient sa liste a jour et rafraichit l'explorateur.
+            const d = { kind: o.kind || 'modified', path: o.path || '',
+                from: o.from || '', to: o.to || '', sessionId: sid };
+            this._raw('change', d);
+            this._leg('change', d);
         } else if (type === 'message.start') {
             // un nouveau message : le compteur repart de zero.
             this._sseText = '';

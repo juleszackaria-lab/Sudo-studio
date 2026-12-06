@@ -125,7 +125,15 @@ try {
         }
         if (-not $mf.brand -or $mf.brand.logoSvgMatch -ne $true -or $mf.brand.exeIcon -ne 'PASS' -or -not $mf.brand.robotIcon) { throw 'manifest brand block invalid (P20)' }
         if ($comps.extension.container -ne 'sudo-studio' -or $comps.editor.product -ne 'Sudo Studio') { throw 'manifest container/product invalid' }
-        Add-Check 'build-manifest' 'PASS' ("commit={0} components=5 brand=P20-OK" -f $mf.sudo_studio_commit)
+        # E1-3 : SHA COMPLETS. Un manifeste qui ne porte qu un prefixe (7 ou 12
+        # caracteres) ne permet pas de savoir quel binaire tourne ; on refuse.
+        foreach ($k in @('agent', 'backend', 'runtime')) {
+            $c = [string]$comps.$k.commit
+            if ($c -notmatch '^[0-9a-f]{40}$') { throw ('manifest ' + $k + ' commit not a full 40-char sha: ' + $c) }
+        }
+        if ([string]$mf.sudo_studio_commit -notmatch '^[0-9a-f]{40}$') { throw 'sudo_studio_commit not a full 40-char sha' }
+        if (-not $mf.built_at -or [string]$mf.built_at -notmatch '^\d{4}-\d{2}-\d{2}T') { throw 'built_at missing or invalid (E1-3)' }
+        Add-Check 'build-manifest' 'PASS' ("commit={0} components=5 brand=P20-OK built_at={1}" -f $mf.sudo_studio_commit, $mf.built_at)
     } catch { Add-Check 'build-manifest' 'FAIL' $_.Exception.Message; throw 'manifest invalid' }
 
     # -- 5. branding: product.json + title-bar svg bytes --

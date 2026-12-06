@@ -23,6 +23,7 @@ const fs = require('fs');
 const os = require('os');
 const { AgentEngine } = require('./AgentEngine');
 const { getAgentHost } = require('./agentHost');
+const changesMod = require('./changes');
 const { getAIProviderService } = require('../services/AIProviderService');
 
 const RUNTIME_URL = 'http://127.0.0.1:6000';
@@ -229,6 +230,14 @@ details.toolrow[open] pre { animation:fadein 150ms ease-out; }
 .changes .frow { display:flex; gap:8px; align-items:center; padding:4px 12px; font-size:12px; }
 .changes .frow:last-child { padding-bottom:8px; }
 .changes .frow .nm { word-break:break-all; }
+.changes .frow .k { font-size:var(--fs-2); padding:0 6px; border-radius:4px; border:1px solid var(--vscode-editorWidget-border,var(--sudo-border)); }
+.changes .frow .k.created { color:var(--vscode-gitDecoration-addedResourceForeground,var(--sudo-ok)); }
+.changes .frow .k.deleted { color:var(--vscode-gitDecoration-deletedResourceForeground,var(--sudo-err)); }
+.changes .frow .k.renamed, .changes .frow .k.modified { color:var(--vscode-gitDecoration-modifiedResourceForeground,var(--sudo-warn)); }
+.approval pre.diff, .prop pre.diff { margin:6px 0 0; padding:8px 12px; max-height:180px; overflow:auto; font-family:var(--sudo-font-mono,monospace); font-size:var(--fs-2); white-space:pre-wrap; word-break:break-all; background:var(--vscode-textCodeBlock-background,var(--sudo-input)); border-radius:4px; }
+.prop { margin-top:8px; border:1px solid var(--vscode-editorWidget-border,var(--sudo-border)); border-radius:var(--r-surf); padding:8px 12px; }
+.prop h4 { font-size:var(--fs-1); display:flex; gap:8px; align-items:center; }
+.prop .row { display:flex; gap:8px; margin-top:6px; }
 .changes .stats { font-family:var(--sudo-font-code); font-size:11px; white-space:nowrap; }
 .changes .add { color:var(--vscode-testing-iconPassed,var(--sudo-ok)); }
 .changes .del { color:var(--vscode-testing-iconFailed,var(--sudo-err)); }
@@ -748,6 +757,12 @@ function renderApproval(a) {
   var p = document.createElement("p");
   p.textContent = (a.action ? "[" + a.action + "] " : "") + (a.description || "");
   d.appendChild(p);
+  if (a.diff) {
+    var dp = document.createElement("pre");
+    dp.className = "diff";
+    dp.textContent = a.diff;
+    d.appendChild(dp);
+  }
   var row = document.createElement("div");
   row.className = "row";
   CHOICES.forEach(function(c) {
@@ -788,10 +803,84 @@ function resolveApproval(id, choice) {
   s.textContent = label;
   r.row.appendChild(s);
 }
+
+// E1-2 : CHANGEMENTS EN DIRECT. Une seule boite par tour, alimentee par les
+// evenements 'change' du moteur (cree/modifie/supprime/renomme). Un clic ouvre
+// le diff. Le bouton Annuler defait le run (mecanisme existant).
+var liveChanges = null;
+function liveChangesBox() {
+  var a = ensureAgent();
+  if (liveChanges && liveChanges.box && liveChanges.box.parentNode) return liveChanges;
+  var det = document.createElement("details");
+  det.className = "changes";
+  det.open = true;
+  var sum = document.createElement("summary");
+  var si = document.createElement("span");
+  si.className = "codicon codicon-diff";
+  var st = document.createElement("span");
+  st.textContent = "Changements (0)";
+  sum.appendChild(si);
+  sum.appendChild(st);
+  det.appendChild(sum);
+  var list = document.createElement("div");
+  det.appendChild(list);
+  var acts = document.createElement("div");
+  acts.className = "jobacts";
+  var ub = document.createElement("button");
+  ub.className = "btn sm";
+  ub.textContent = "\u21a9 Annuler le run";
+  ub.addEventListener("click", function() { post({ type: "undo" }); });
+  acts.appendChild(ub);
+  det.appendChild(acts);
+  a.bubble.appendChild(det);
+  liveChanges = { box: det, list: list, count: 0, head: st, seen: {} };
+  return liveChanges;
+}
+function onChangeMsg(m) {
+  var b = liveChangesBox();
+  var kind = m.kind || "modified";
+  var path = m.path || m.to || "";
+  var key = kind + "|" + (m.from || "") + "|" + path;
+  if (b.seen[key]) return;
+  b.seen[key] = true;
+  var row = document.createElement("div");
+  row.className = "frow";
+  var k = document.createElement("span");
+  k.className = "k " + kind;
+  k.textContent = KIND_FR[kind] || kind;
+  var nm = document.createElement("span");
+  nm.className = "nm";
+  nm.textContent = (kind === "renamed" && m.from) ? (m.from + " \u2192 " + path) : path;
+  row.appendChild(k);
+  row.appendChild(nm);
+  if (kind !== "deleted") {
+    var bt = document.createElement("button");
+    bt.className = "linklike";
+    bt.textContent = "Voir le diff";
+    (function(f) { bt.addEventListener("click", function() { post({ type: "openDiff", file: f }); }); })(path);
+    row.appendChild(bt);
+  }
+  b.list.appendChild(row);
+  b.count += 1;
+  b.head.textContent = "Changements (" + b.count + ")";
+  stick();
+}
+var KIND_FR = { created: "cree", created_dir: "dossier cree", modified: "modifie",
+  deleted: "supprime", renamed: "renomme" };
+
 function renderDone(d) {
   var a = ensureAgent();
   hideSkel();
   if (d.reply && !a.txt.textContent) renderAgentText(a.txt, d.reply);
+  // E1-2 : un tour sans texte n'est pas une reussite. Si le moteur (ou un
+  // serveur ancien) rend un TERMINE muet, l'ecran le dit et ne laisse pas un
+  // simple "Build termine" sans reponse.
+  if (!d.reply && !a.txt.textContent) {
+    var vide = document.createElement("div");
+    vide.className = "stepline";
+    vide.textContent = "Aucune reponse n a ete produite pour ce tour (rien a afficher).";
+    a.bubble.appendChild(vide);
+  }
   a.txt.classList.remove("live");
   var box = document.createElement("div");
   box.className = "donebox";
@@ -809,9 +898,14 @@ function renderDone(d) {
   hd.appendChild(n);
   hd.appendChild(h);
   box.appendChild(hd);
-  if (d.reason) {
+  // E1-2 : une raison n'est affichee que si le tour n'a PAS reussi. Sur un
+  // succes, le code de fin ("plateforme_..._ok") n'apprend rien a l'utilisateur
+  // et masquait la reponse. Un code brut jamais traduit n'est pas affiche non
+  // plus : la phrase neutre du traducteur reste seule a l'ecran.
+  if (d.status !== "TERMINE" && d.reasonText) {
     var r = document.createElement("div");
     r.className = "reason";
+    // P72 D19 : la phrase francaise d abord, le code brut seulement s il manque.
     r.textContent = d.reasonText || d.reason;
     box.appendChild(r);
   }
@@ -876,6 +970,43 @@ function renderDone(d) {
       det.appendChild(row);
     });
     box.appendChild(det);
+  }
+  if (d.proposals && d.proposals.length) {
+    var pbox = document.createElement("div");
+    pbox.className = "prop";
+    var ph = document.createElement("h4");
+    var pi = document.createElement("span");
+    pi.className = "codicon codicon-tools";
+    var pt = document.createElement("span");
+    pt.textContent = "Correctifs proposes (" + d.proposals.length + ")";
+    ph.appendChild(pi);
+    ph.appendChild(pt);
+    pbox.appendChild(ph);
+    d.proposals.forEach(function(p) {
+      var pn = document.createElement("div");
+      pn.textContent = p.titre || p.id || "";
+      pbox.appendChild(pn);
+      if (p.diff) {
+        var pre = document.createElement("pre");
+        pre.className = "diff";
+        pre.textContent = p.diff;
+        pbox.appendChild(pre);
+      }
+      var prow = document.createElement("div");
+      prow.className = "row";
+      var ab = document.createElement("button");
+      ab.className = "btn sm";
+      ab.textContent = "Appliquer (approbation demandee)";
+      (function(cmd) {
+        ab.addEventListener("click", function() {
+          ab.disabled = true;
+          post({ type: "applyProposal", commande: cmd });
+        });
+      })(p.commande || "corrige le gitignore");
+      prow.appendChild(ab);
+      pbox.appendChild(prow);
+    });
+    box.appendChild(pbox);
   }
   var acts = document.createElement("div");
   acts.className = "acts";
@@ -1287,6 +1418,7 @@ window.addEventListener("message", function(ev) {
   else if (m.type === "step") addStep(m.phase, m.message);
   else if (m.type === "job") onJobMsg(m);
   else if (m.type === "delta") onDelta(m.text || "");
+  else if (m.type === "change") onChangeMsg(m);
   else if (m.type === "tool") onToolMsg(m);
   else if (m.type === "part") onPart(m.properties || {});
   else if (m.type === "approval") renderApproval(m);
@@ -1395,6 +1527,10 @@ class AgentPanel {
                 case 'newSession': await this._handleNewSession(); break;
                 case 'continue': await this._handleContinue(); break;
                 case 'openDiff': await this._handleDiff(msg.file); break;
+                // E1-2 : "Appliquer" une proposition de l'audit n'invente rien :
+                // la commande deterministe repart dans le moteur, qui demande
+                // l'approbation (avec diff) avant toute ecriture.
+                case 'applyProposal': await this._handleSend(msg.commande || 'corrige le gitignore'); break;
                 case 'undo': await this._handleUndo(); break;
                 case 'openRuntime':
                     vscode.commands.executeCommand('sudoStudio.openRuntimePanel');
@@ -1487,6 +1623,7 @@ class AgentPanel {
         this.engine.on('approval_needed', (d) => this._onApproval(d));
         this.engine.on('approval_resolved', (d) => this._post({ type: 'approvalDone',
             id: d.reqId, decision: d.decision, status: d.status, detail: d.detail || '' }));
+        this.engine.on('change', (d) => this._onChange(d));
         this.engine.on('job', (d) => this._post(Object.assign({ type: 'job' }, d)));
         this.engine.on('done', (d) => this._onDone(d));
     }
@@ -1556,6 +1693,29 @@ class AgentPanel {
         await this._handleSend(text);
     }
 
+    // E1-2 : chaque changement de fichier est pousse au panneau ET applique a
+    // l'editeur (rafraichissement de l'explorateur + revelation du fichier).
+    // Le chemin vient du moteur (relatif au projet ouvert) ; rien n'est ecrit
+    // ici : le panneau ne fait que refleter ce qui a eu lieu.
+    _onChange(d) {
+        const c = { kind: (d && d.kind) || 'modified', path: (d && d.path) || '',
+            from: (d && d.from) || '', to: (d && d.to) || '' };
+        this._post({ type: 'change', kind: c.kind, path: c.path, from: c.from, to: c.to });
+        let r = null;
+        try {
+            r = changesMod.applyChange({ vscode, root: this.projectRoot, change: c });
+        } catch (e) {
+            r = { error: e.message };
+        }
+        if (r && r.error) {
+            try {
+                this._post({ type: 'step', phase: 'change',
+                    message: 'Explorateur non rafraichi : ' + r.error });
+            } catch (_) {}
+        }
+        return r;
+    }
+
     _onApproval(d) {
         const a = { id: (d && (d.id || d.reqId)) || '', action: (d && d.action) || (d && d.tool) || '?',
             title: (d && d.title) || ('Approbation requise : ' + ((d && d.tool) || '?')),
@@ -1564,7 +1724,9 @@ class AgentPanel {
         this._approvals.push(a);
         const first = this._approvals.find((x) => !this._resolved.has(x.id));
         this._post({ type: 'approval', id: a.id, action: a.action, title: a.title,
-            description: a.description, actionable: !!first && first.id === a.id });
+            description: a.description,
+            diff: (d && typeof d.diff === 'string') ? d.diff.slice(0, 20000) : null,
+            actionable: !!first && first.id === a.id });
     }
 
     async _handleApprove(id, choice) {

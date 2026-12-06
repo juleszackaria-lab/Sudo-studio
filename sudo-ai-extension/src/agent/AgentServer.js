@@ -177,6 +177,34 @@ class AgentServer {
         env.ELECTRON_RUN_AS_NODE = '1';
       }
       if (this.home) env.SUDO_STUDIO_HOME = this.home;
+      // E1-3 : le backend local refuse les appels sans JETON (401). L agent
+      // n en avait aucun : "quel est mon environnement" et tout endpoint
+      // protege repondaient "backend injoignable" sur une installation reelle
+      // (defaut releve par la recette scripts/agent-e1.ps1). Le jeton vit dans
+      // <state>/backend/token, cree au premier demarrage du backend ; on le lit
+      // ici, sur la MEME machine, et on le transmet a l agent.
+      if (!env.SUDO_BACKEND_TOKEN) {
+        try {
+          const nodePath = require('path');
+          const nodeFs = require('fs');
+          const nodeOs = require('os');
+          const globalRoot = nodePath.join(process.env.LOCALAPPDATA ||
+            nodePath.join(nodeOs.homedir(), 'AppData', 'Local'), 'SudoStudio');
+          const roots = [];
+          if (this.home) roots.push(this.home);
+          if (process.env.SUDO_STUDIO_HOME) roots.push(process.env.SUDO_STUDIO_HOME);
+          roots.push(globalRoot);
+          for (const root of roots) {
+            try {
+              const val = nodeFs.readFileSync(nodePath.join(root, 'backend', 'token'), 'utf8').trim();
+              if (val) { env.SUDO_BACKEND_TOKEN = val; break; }
+            } catch (_) { /* racine suivante */ }
+          }
+        } catch (_) { /* pas de backend installe : l agent repondra "backend absent" */ }
+      }
+      if (!env.SUDO_BACKEND_URL && !process.env.SUDO_BACKEND_URL) {
+        env.SUDO_BACKEND_URL = 'http://127.0.0.1:' + (process.env.SUDO_BACKEND_PORT || '5000');
+      }
       if (this.logsDir) env.SUDO_STUDIO_LOGS = this.logsDir;
       if (this.storeDir) env.SUDO_AGENT_STORE = this.storeDir;
       if (this.version) env.SUDO_AGENT_VERSION = this.version;

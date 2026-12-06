@@ -111,6 +111,13 @@ const SPECS = {
     description: 'Edition et fonctions incluses dans la licence.',
     props: {}, required: [],
   },
+  // E1-2 : gestion centralisee EN LECTURE. Aucune ecriture, aucun contournement :
+  // hors edition, le backend repond 403 et le texte le dit tel quel.
+  admin_read: {
+    domain: 'admin', kind: 'read', feature: 'admin', mutating: false,
+    description: 'Utilisateurs et politiques de l entreprise (lecture seule).',
+    props: {}, required: [],
+  },
 };
 
 const TOOL_NAMES = Object.keys(SPECS);
@@ -245,11 +252,66 @@ async function featureAllowed(ctx, feature) {
   return { allowed: !!v, known: true, edition: ed.edition };
 }
 
+/**
+ * E1-2 (P-R) : rendu LISIBLE de l environnement. L utilisateur demandait
+ * "outil, version, chemin" et recevait du JSON brut. Une ligne par outil,
+ * "absent" quand il n est pas installe, aucune valeur inventee.
+ */
+function environmentSummary(payload) {
+  const x = (payload && (payload.data || payload)) || {};
+  const inn = (x.data && typeof x.data === 'object') ? x.data : x;
+  const lines = [];
+  const machine = [inn.platform, inn.hostname].filter(Boolean).join(' - ');
+  if (machine) lines.push('Machine : ' + machine);
+  if (inn.cpu_cores != null) lines.push('Processeurs : ' + inn.cpu_cores + ' coeurs');
+  if (inn.total_ram_gb != null) {
+    lines.push('Memoire : ' + (inn.free_ram_gb != null ? inn.free_ram_gb + ' Go libres sur ' : '') +
+      inn.total_ram_gb + ' Go');
+  }
+  // Le backend reel renvoie "tools" ; certaines reponses (ou versions
+  // anterieures) renvoient "sdks". On lit les deux, jamais autre chose.
+  const tools = Array.isArray(inn.tools) ? inn.tools
+    : (Array.isArray(inn.sdks) ? inn.sdks : []);
+  const ok = tools.filter((t) => t && t.installed).length;
+  if (tools.length) lines.push('Outils : ' + ok + ' sur ' + tools.length + ' installes');
+  for (const t of tools.slice(0, 20)) {
+    if (!t) continue;
+    if (t.installed) {
+      lines.push('  ' + t.name + ' : ' + (t.version || 'version inconnue') +
+        (t.path ? ' (' + t.path + ')' : ''));
+    } else {
+      lines.push('  ' + t.name + ' : absent');
+    }
+  }
+  if (!tools.length) {
+    // Aucune liste d outils : on ne dit pas "aucun outil" (ce serait faux), on
+    // rend les quelques champs utiles de la reponse, en clair.
+    const kv = Object.keys(inn).filter((k) => ['tools', 'sdks', 'summary'].indexOf(k) === -1 &&
+      inn[k] != null && typeof inn[k] !== 'object');
+    for (const k of kv.slice(0, 8)) lines.push('  ' + k + ' : ' + String(inn[k]).slice(0, 80));
+  }
+  return lines.length ? lines.join('\n') : 'Le backend n a pas renvoye de details d environnement.';
+}
+
+// E1-2 (P-R) : le refus ne montre JAMAIS l identifiant technique de la
+// fonction ("admin") : il nomme la fonction en francais et dit ce qui reste
+// disponible. Le code 'not_in_edition' reste dans les journaux, pas a l ecran.
+const FEATURE_LABEL = {
+  admin: 'La gestion centralisee (utilisateurs et politiques)',
+  environment: 'L environnement de developpement',
+  devops: 'Les fonctions DevOps (pipelines, Docker)',
+  security: 'L audit de securite',
+  doctor: 'Le System Doctor',
+  design: 'L editeur de design',
+};
+
 function notInEdition(feature, ed) {
+  const label = FEATURE_LABEL[feature] || 'Cette fonction';
+  const edition = (ed && ed.edition) ? String(ed.edition) : '';
   return {
     ok: false, code: 'not_in_edition',
-    error: 'fonction non incluse dans votre edition' + (feature ? ' (' + feature + ')' : '') +
-      (ed && ed.edition ? ' - edition ' + ed.edition : ''),
+    error: label + ' n est pas incluse dans votre edition' +
+      (edition ? ' ' + edition : '') + '. Le reste du logiciel continue de fonctionner normalement.',
   };
 }
 
@@ -466,6 +528,13 @@ function summarize(name, r, maxChars) {
       ', ' + r.secrets.length + ' secret(s), ' + r.advisories.length + ' dependance(s) vulnerable(s).\n' +
       r.secrets.slice(0, 10).map((x) => '- ' + x.type + ' ' + x.fichier + ':' + x.ligne + ' valeur ' + x.valeur).join('\n') +
       (r.advisories.length ? '\n' + r.advisories.slice(0, 10).map((a) => '- ' + (a.cve || '?') + ' ' + (a.paquet || '') + ' ' + (a.gravite || '')).join('\n') : '');
+  } else if (name === 'admin_read') {
+    const u = Array.isArray(r.utilisateurs) ? r.utilisateurs : [];
+    const p = Array.isArray(r.politiques) ? r.politiques : [];
+    s = 'Gestion centralisee (lecture seule) : ' + u.length + ' utilisateur(s), ' +
+      p.length + ' politique(s).\n' +
+      u.slice(0, 10).map((x) => '- ' + (x.email || x.name || x.id || '?') + ' [' + (x.role || '?') + ']').join('\n') +
+      (p.length ? '\n' + p.slice(0, 10).map((x) => '- ' + (x.name || x.id || '?') + ' : ' + (x.summary || x.description || '')).join('\n') : '');
   } else if (name === 'project_analysis_run' || name === 'project_analysis_read') {
     const langs = Object.keys(r.langages || {}).slice(0, 6).map((k) => k + ':' + r.langages[k]).join(', ');
     s = 'Project Analysis : ' + (r.fichiers === null || r.fichiers === undefined ? '?' : r.fichiers) + ' fichier(s), ' +
@@ -488,7 +557,7 @@ function summarize(name, r, maxChars) {
   } else if (name === 'license_status') {
     s = 'Edition : ' + r.edition + ' (' + r.verification + ').';
   } else if (name === 'environment_read') {
-    s = 'Environnement : ' + cut(JSON.stringify(r.data || r), 400);
+    s = cut(environmentSummary(r.data), maxChars);
   } else if (name === 'devops_generate') {
     s = 'Fichier genere : ' + r.fichier + ' (' + r.contenu.length + ' car.). Ecris-le avec write/edit (approbation).';
   } else {
@@ -570,6 +639,29 @@ async function run(ctx, name, args) {
         }
         if (!r.ok) return { tool: name, ok: false, code: 'backend_offline', error: 'backend injoignable pour environment_read' };
         payload = { data: r.body, source: 'backend /api/environment/status (reel)' };
+        break;
+      }
+      case 'admin_read': {
+        const users = await backendCall(ctx, 'GET', '/api/admin/users', null, 6000);
+        const pol = await backendCall(ctx, 'GET', '/api/admin/policies', null, 6000);
+        for (const r of [users, pol]) {
+          if (r.status === 403) {
+            const b = r.body || {};
+            return { tool: name, ok: false, code: 'not_in_edition',
+              data: { edition: b.edition, feature: b.feature || 'admin' },
+              error: 'fonction non incluse dans votre edition (' + (b.feature || 'admin') + ')' +
+                (b.edition ? ' - edition ' + b.edition : '') };
+          }
+        }
+        if (!users.ok && !pol.ok) {
+          return { tool: name, ok: false, code: 'backend_offline',
+            error: 'backend injoignable pour la gestion centralisee' };
+        }
+        payload = {
+          utilisateurs: (users.ok && users.body && (users.body.users || users.body.items)) || [],
+          politiques: (pol.ok && pol.body && (pol.body.policies || pol.body.items)) || [],
+          source: 'backend /api/admin (lecture seule)',
+        };
         break;
       }
       case 'logs_read':

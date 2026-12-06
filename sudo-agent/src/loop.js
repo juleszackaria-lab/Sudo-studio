@@ -136,6 +136,53 @@ async function relanceSuperviseur(ctx) {
 // abort. Without a waiter registry (sub-turns) the caller keeps the
 // legacy need_approval behavior. Resolves { legacy } | { aborted } |
 // { decision } ('once'|'session'|'project'|'deny').
+// ---------------------------------------------------------------------------
+// E1-2 : CHANGEMENTS DE FICHIERS, en direct.
+// Chaque outil qui ecrit emet un evenement `file.change` : le panneau tient sa
+// liste a jour PENDANT le tour (cree / modifie / supprime / renomme), et
+// l'explorateur de l'editeur est rafraichi. Le tour porte aussi la liste
+// complete (turn.done.changes) : ce qui est affiche est ce qui a eu lieu.
+const CHANGE_KINDS = {
+  write: 'created', append: 'modified', edit: 'modified', patch: 'modified',
+  delete: 'deleted', rename: 'renamed', mkdir: 'created_dir',
+  copy: 'created', mkfile: 'created', mkignore: 'modified',
+};
+
+function changeOfTool(tool, args, ok) {
+  if (!ok) return null;
+  const kind = CHANGE_KINDS[String(tool || '')];
+  if (!kind) return null;
+  const a = args || {};
+  if (tool === 'rename') {
+    const from = String(a.from || a.source || '');
+    const to = String(a.to || a.destination || '');
+    if (!from || !to) return null;
+    return { kind: 'renamed', from: from, to: to, path: to };
+  }
+  const rel = String(a.file || a.dir || a.path || '');
+  if (!rel) return null;
+  return { kind: kind, path: rel };
+}
+
+function pushChange(run, change, onEvent) {
+  if (!change) return;
+  if (run && Array.isArray(run.changes)) {
+    run.changes.push(Object.assign({ at: new Date().toISOString() }, change));
+  }
+  try { if (onEvent) onEvent(Object.assign({ type: 'file.change' }, change)); } catch (_) {}
+}
+
+/** Changements deduits des faits d'un tour du chemin rapide (sans modele). */
+function changesFromFacts(facts) {
+  const out = [];
+  const f = facts || {};
+  for (const x of (f.created || [])) out.push({ kind: 'created', path: String(x) });
+  for (const x of (f.modified || [])) out.push({ kind: 'modified', path: String(x) });
+  for (const x of (f.deleted || [])) out.push({ kind: 'deleted', path: String(x) });
+  for (const x of (f.restored || [])) out.push({ kind: 'modified', path: String(x), restored: true });
+  return out;
+}
+
 async function pauseForApproval(ctx) {
   const toolsCtx = ctx.toolsCtx;
   const waiters = (toolsCtx && toolsCtx.waiters) || null;
@@ -480,6 +527,9 @@ async function runTurn(opts) {
         prompt: prompt, root: root70, home: homeOf(opts.toolsCtx), sessionId: sessionId,
         approve: !!opts.approve, confirmProtected: !!opts.confirmProtected,
         engineApproval: hasWaiter,
+        // E1-2 : une creation sans contenu n a de sens que si un modele peut
+        // proposer ce contenu. Le moteur le dit explicitement au chemin rapide.
+        hasModel: true,
       });
 
       // P72 : l intention reconnue, telle qu elle sera ecrite au journal.
@@ -529,6 +579,8 @@ async function runTurn(opts) {
             messageCount: (store.get(sessionId) || { messages: [] }).messages.length,
             model: '(sans modele)', aborted: status70 === 'ANNULE', status: runStatus70,
             reason: code70, filesModified: [], stopReason: code70,
+            // E1-2 : texte final + changements du tour, meme sans modele.
+            text: text70, changes: (extra70.changes || []),
             declaredDone: runStatus70 === 'TERMINE', toolCalls: (calls70 || []).length,
             unresolvedErrors: [], modelCalls: 0, p70: extra70.p70 || null });
         } catch (_) {}
@@ -636,7 +688,9 @@ async function runTurn(opts) {
         if (!calls.length) calls.push({ tool: fr.request.tool, target: fr.request.pattern && fr.request.pattern.text,
           ok: ex.status === 'TERMINE', code: ex.status === 'TERMINE' ? 'ok' : 'echec' });
         const code = ex.status === 'TERMINE' ? 'p70_approuve_execute' : ('p70_approuve_' + ex.status.toLowerCase());
-        return finish70(ex.status, ex.text, code, calls, { timing: ex.timing, p70: ex });
+        const chEx = changesFromFacts(ex.facts || {});
+        for (const c of chEx) { try { onEvent(Object.assign({ type: 'file.change' }, c)); } catch (_) {} }
+        return finish70(ex.status, ex.text, code, calls, { timing: ex.timing, p70: ex, changes: chEx });
       }
 
       // P73-B8 : une intention reconnue mais NON traitee laisse une trace
@@ -647,13 +701,16 @@ async function runTurn(opts) {
       }
 
       if (fr && fr.handled) {
+        // E1-2 : les changements du chemin rapide sont ANNONCES au panneau.
+        const ch70 = changesFromFacts(fr.facts || {});
+        for (const c of ch70) { try { onEvent(Object.assign({ type: 'file.change' }, c)); } catch (_) {} }
         const calls = callsOfFacts(fr.facts || {});
         if (!calls.length && fr.toolCall) calls.push(fr.toolCall);
         if (!calls.length && Array.isArray(fr.steps)) {
           for (const st of fr.steps) if (st && st.toolCall) calls.push(st.toolCall);
         }
         if (!calls.length && fr.steps) for (const st of fr.steps) for (const c of callsOfFacts(st.facts || {})) calls.push(c);
-        return finish70(fr.status, fr.text, 'p70_fast', calls, { timing: fr.timing, p70: fr });
+        return finish70(fr.status, fr.text, 'p70_fast', calls, { timing: fr.timing, p70: fr, changes: ch70 });
       }
     }
   } catch (e) {
@@ -745,6 +802,9 @@ async function runTurn(opts) {
   if (!(opts.toolsCtx && (opts.toolsCtx.noResume || opts.toolsCtx.noOrchPlan)) && calcMod.isCalc(turnPrompt)) {
     const v = calcMod.answer(turnPrompt);
     if (v !== null) {
+      // P73 A1 : la ligne affichee reprend la CONSIGNE de l utilisateur, suivie
+      // du resultat. L expression seule part au journal (tracabilite), pas a
+      // l ecran : le panneau doit montrer la question posee ET la reponse.
       const txt = 'Resultat : ' + String(turnPrompt).trim() + ' = ' + v;
       if (log) { try { log.info('calcul deterministe', { session: sessionId, expression: String(turnPrompt).slice(0, 60), resultat: v }, corr); } catch (_) {} }
       try { onEvent({ type: 'turn.start', turnId: corr, model }); } catch (_) {}
@@ -754,7 +814,7 @@ async function runTurn(opts) {
       try {
         onEvent({ type: 'turn.done', turnId: corr, messageCount: (store.get(sessionId) || { messages: [] }).messages.length,
           model: model, aborted: false, status: 'TERMINE', reason: '', filesModified: [],
-          stopReason: 'calc', declaredDone: true, toolCalls: 0, unresolvedErrors: [] });
+          text: txt, stopReason: 'calc', declaredDone: true, toolCalls: 0, unresolvedErrors: [] });
       } catch (_) {}
       return _after({ status: 'done', model: model, runStatus: 'TERMINE', code: 'calc', result: v });
     }
@@ -777,11 +837,31 @@ async function runTurn(opts) {
         (x.rel || x.file) + ':' + x.line + ' ' + (x.hint || '')).join('\n') +
         ((r.advisories || []).length ? '\n' + r.advisories.slice(0, 8).map((a) =>
           '- ' + (a.cve || '?') + ' ' + (a.pkg || a.package || '') + ' ' + (a.version || '')).join('\n') : '');
-      const txt = (secrets === 0 && adv === 0)
+      let txt = (secrets === 0 && adv === 0)
         ? 'Audit de securite : score ' + score + '/100, 0 secret, 0 dependance vulnerable. Aucune faille a corriger.'
         : 'Audit de securite : score ' + score + '/100, ' + secrets + ' secret(s), ' + adv +
           ' dependance(s) vulnerable(s).\n' + liste +
           '\nAucune correction automatique appliquee : chaque constat demande une decision.';
+      // E1-2 : CORRECTIFS DETERMINISTES proposes (jamais appliques ici). Le
+      // diff est joint ; l'ecriture passe par l'approbation existante.
+      const proposals = [];
+      try {
+        const plan = bizMod.mkignorePlan(_root);
+        if (plan && plan.ok && plan.added.length) {
+          proposals.push({
+            id: 'gitignore', outil: 'mkignore', fichier: '.gitignore',
+            titre: 'Completer le .gitignore (' + plan.added.length + ' entree(s) pour ' +
+              (plan.stacks.join('+') || 'base') + ')',
+            diff: plan.added.map((l) => '+' + l).join('\n'),
+            commande: 'corrige le gitignore',
+          });
+        }
+      } catch (_) { /* proposition optionnelle */ }
+      if (proposals.length) {
+        txt += '\n\nCorrectifs deterministes proposes (rien n est applique sans votre accord) :\n' +
+          proposals.map((x, i) => '  ' + (i + 1) + '. ' + x.titre + ' - dites "' + x.commande +
+            '" : le diff est affiche avant ecriture.').join('\n');
+      }
       // P72-T7 : dans runTurn il n'y a pas de `journal` (il vit dans toolsTurn) :
       // c'etait `jr`. L'appel leve une ReferenceError, avalee par le catch :
       // l'audit deterministe ne s'executait donc JAMAIS et repartait sur le
@@ -796,6 +876,7 @@ async function runTurn(opts) {
         onEvent({ type: 'turn.done', turnId: corr,
           messageCount: (store.get(sessionId) || { messages: [] }).messages.length,
           model: model, aborted: false, status: 'TERMINE', reason: '', filesModified: [],
+          text: txt, changes: [], proposals: proposals,
           stopReason: 'audit', declaredDone: true, toolCalls: 0, unresolvedErrors: [] });
       } catch (_) {}
       return _after({ status: 'done', model: model, runStatus: 'TERMINE', code: 'audit',
@@ -1676,7 +1757,8 @@ async function toolsTurn(base, session, toolsCtx) {
     if (log) { try { log.warn('cahier des charges illisible', { error: String((e && e.message) || e).slice(0, 120) }, corr); } catch (_) {} }
   }
   runs.set(sessionId, runEntry);
-  const run = { id: turnId, sessionId, checkpointed: false, checkpointName: null, snapshot: null, calls: [], created: [], killFns: runEntry.killFns };
+  const run = { id: turnId, sessionId, checkpointed: false, checkpointName: null, snapshot: null,
+    calls: [], created: [], changes: [], killFns: runEntry.killFns };
   try { onEvent({ type: 'turn.start', turnId, model }); } catch (_) {}
 
   const agentsMd = [readGlobalRulesSafe(home), readAgentsMd(root)].filter(Boolean).join('\n\n');
@@ -3339,6 +3421,8 @@ async function toolsTurn(base, session, toolsCtx) {
         }
         if (r.status === 'done') {
           content = doneContent(r);
+          // E1-2 : le panneau voit le changement AVANT la fin du tour.
+          pushChange(run, changeOfTool(first.name, first.args, true), onEvent);
         } else if (r.status === 'need-approval') {
           // P52 item 1: approvals PAUSE the turn (resumable), they no
           // longer fail it. No waiter (sub-turns) keeps legacy behavior.
@@ -3390,6 +3474,7 @@ async function toolsTurn(base, session, toolsCtx) {
             }
             // P61: une re-execution approuvee qui echoue doit DIRE pourquoi.
             if (!okR2) journal('warn', 'appel approuve en echec', { tool: first.name, code: String((r2 && r2.code) || 'error'), reason: String((r2 && r2.reason) || '').slice(0, 200) });
+            if (okR2) pushChange(run, changeOfTool(first.name, first.args, true), onEvent);
             if (okR2) content = doneContent(r2);
             else if (r2.status === 'need-approval') content = legacyNeedApproval(r2); // state changed mid-pause: honest stop, no re-pause loop.
             else content = errContent(r2);
@@ -3979,6 +4064,11 @@ async function toolsTurn(base, session, toolsCtx) {
   const messageCount = (store.get(sessionId) || { messages: [] }).messages.length;
   try {
     onEvent({ type: 'turn.done', turnId, messageCount, model, aborted: false, status: verdict.status, reason: verdict.reason, filesModified, stopReason: stopOut,
+      // E1-2 : le texte FINAL voyage avec turn.done, et la liste des changements
+      // du tour (cree/modifie/supprime/renomme) : le panneau n'a plus a le
+      // deduire, et un chemin sans flux (calcul, audit, plateforme) affiche
+      // quand meme sa reponse.
+      text: finalText, changes: (run.changes || []),
       declaredDone: declared, toolCalls: run.calls.length, retryable: retryable || !!verdict.retryable,
       unresolvedErrors: verdict.unresolved.map((c) => ({ tool: c.tool, target: c.target, code: c.code })) });
   } catch (_) {}

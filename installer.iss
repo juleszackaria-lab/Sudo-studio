@@ -11,6 +11,14 @@
 #define MyAppExeName      "SudoStudio.exe"
 #define MyAppMutex        "sudostudio"
 #define MyAppIcon         "resources\icon.ico"
+; E1-3 : le paquet ne se compile JAMAIS sans manifeste de build.
+; Sans lui, agent.log affiche "commit: agent=inconnu backend=inconnu
+; runtime=inconnu | manifest=absent" et personne ne sait quel code tourne chez
+; l utilisateur. Le packager ecrit ce fichier AVANT de compiler.
+#if !FileExists(AddBackslash(SourcePath) + "build-manifest.json")
+  #error build-manifest.json absent du dossier de build : lancer scripts/ci/build-manifest.ps1 avant ISCC
+#endif
+
 
 [Setup]
 ; ── Identity ──────────────────────────────────────────────────────────────────
@@ -94,6 +102,10 @@ Source: ".\*";            DestDir: "{app}"; \
 ; ── Launch helper (VBScript hidden launcher) ──────────────────────────────────
 Source: "launch_hidden.vbs"; DestDir: "{app}"; Flags: ignoreversion
 
+;
+; ── E1-3 : manifeste de build, livre a la RACINE du paquet ──────────────────
+; Ligne explicite : le manifeste ne depend pas du filtre de ".*" ci-dessus.
+Source: "build-manifest.json"; DestDir: "{app}"; Flags: ignoreversion
 ; ── Icons ─────────────────────────────────────────────────────────────────────
 Source: "resources\icon.ico"; DestDir: "{app}\resources"; Flags: ignoreversion
 

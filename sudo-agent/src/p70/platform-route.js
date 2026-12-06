@@ -34,59 +34,27 @@ const intent = require('./intent');
 const RUN_VERBS = ['lance', 'lancer', 'lancez', 'relance', 'relancer', 'relancez',
   'execute', 'executer', 'executez', 'run', 'fais', 'fait', 'fais-moi', 'refais',
   'verifie', 'verifier', 'diagnostique', 'regenerer', 'genere', 'generate',
-  'reanalyse', 'reanalyser', 'analyse', 'analyser', 'analyze', 'analyses'];
+  'reanalyse', 'reanalyser', 'analyse', 'analyser', 'analyze', 'analyses',
+  // E1-2 : "qu est-ce qui manque" demande un DIAGNOSTIC frais, pas un souvenir.
+  'manque', 'manquent', 'missing'];
 const READ_VERBS = ['affiche', 'afficher', 'affichez', 'montre', 'montrer', 'montrez',
   'lis', 'lire', 'lisez', 'liste', 'lister', 'listez', 'donne', 'donnez',
   'read', 'show', 'list', 'display', 'etat', 'statut', 'status', 'quel', 'quelle',
   'quels', 'quelles', 'combien', 'quoi', 'resume', 'resumer',
   // P73-C : verbes anglais courants d'une demande de lecture.
-  'what', 'which', 'check', 'verifie', 'see', 'get', 'is', 'are'];
+  'what', 'which', 'check', 'verifie', 'see', 'get', 'is', 'are',
+  // E1-2 : "extensions actives", "outils installes" sont des lectures.
+  'actives', 'actifs', 'actif', 'active', 'installees', 'installes', 'installee',
+  ];
 
-// Domaine -> outils de plateforme autorises.
-const DOMAINS = [
-  {
-    name: 'logs',
-    words: ['logs', 'log', 'journaux', 'journal', 'trace', 'traces'],
-    read: 'logs_read', run: null,
-  },
-  {
-    name: 'devops',
-    words: ['devops', 'pipeline', 'pipelines', 'ci/cd', 'cicd', 'dockerfile', 'docker'],
-    read: 'devops_read', run: null,
-  },
-  {
-    name: 'license',
-    words: ['edition', 'licence', 'license', 'abonnement', 'formule'],
-    read: 'license_status', run: null,
-  },
-  {
-    name: 'extensions',
-    words: ['extensions', 'extension', 'greffons', 'plugins', 'skills', 'skill',
-      'commandes', 'commands', 'agents configures'],
-    read: 'extensions_list', run: null,
-  },
-  {
-    name: 'runtime',
-    words: ['runtime', 'moteur', 'moteur local', 'modele local', 'local model', 'model server',
-      'serveur local', 'backend'],
-    read: 'runtime_status', run: null,
-  },
-  {
-    name: 'environment',
-    words: ['environnement', 'environment', 'sdk', 'versions', 'outils installes', 'prerequis'],
-    read: 'environment_read', run: null,
-  },
-  {
-    name: 'doctor',
-    words: ['diagnostic', 'doctor', 'sante', 'doctorrun', 'systeme'],
-    read: 'doctor_read', run: 'doctor_run',
-  },
-  {
-    name: 'analysis',
-    words: ['analyse', 'analysis', 'reanalyse', 'reanalyser', 'audit du projet', 'cartographie'],
-    read: 'project_analysis_read', run: 'project_analysis_run',
-  },
-];
+// E1-2 : les domaines de plateforme viennent du REGISTRE DES CAPACITES
+// (source unique). platform-route ne garde ici que la mecanique de routage
+// (verbe d'operation, garde-fous), plus aucune liste de mots en doublon.
+const registry = require('../capabilityRegistry');
+
+const DOMAINS = (() => {
+  try { return registry.platformDomains(); } catch (_) { return []; }
+})();
 
 // Un fichier nomme "logs.txt" ou un dossier "docs/logs" n'est PAS une demande
 // de plateforme : la presence d'un chemin disqualifie le routage plateforme.
@@ -97,6 +65,8 @@ function fold(s) {
     .toLowerCase()
     .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .replace(/[\u2019']/g, ' ')
+    // E1-2 : "est-ce" et "est ce" sont la meme demande.
+    .replace(/-/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -261,6 +231,7 @@ const HEADERS = {
   license_status: 'Edition et licence :',
   project_analysis_read: 'Analyse du projet (dernier resultat) :',
   project_analysis_run: 'Analyse du projet :',
+  admin_read: 'Gestion centralisee (lecture seule) :',
 };
 
 module.exports = { parse, tryHandle, fold, hasWord, RUN_VERBS, READ_VERBS, DOMAINS };

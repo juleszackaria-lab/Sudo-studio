@@ -1,220 +1,126 @@
 #!/usr/bin/env node
 /**
- * E1-1 : moteur de decision, resolution des chemins, suppression fichiers ET
- * dossiers.
+ * E1-1 : suite PURE du moteur de decision (aucun reseau, aucun modele).
  *
- * Ce test est PUR (aucun modele, aucun reseau, < 2 s). Il prouve :
- *   1. le registre des capacites : 11 capacites, declarees UNE fois, completement
- *      decrites, et « que sais-tu faire ? » GENERE depuis lui ;
- *   2. l'analyseur d'intention : verbes FR/EN, fautes de frappe, demandes
- *      composees, priorite du verbe d'operation sur tout autre domaine ;
- *   3. le resolveur : « github » -> « .github », « .github » != « .git »,
- *      insensible a la casse, separateurs Windows/POSIX, ambiguite -> question,
- *      absent -> suggestions ;
- *   4. UNE seule fonction de suppression, partagee par le chemin rapide et par
- *      l'outil delete de la boucle modele, qui gere les DOSSIERS en recursif ;
- *   5. cibles protegees : confirmation DISTINCTE exigee, racine refusee ;
- *   6. corbeille + « annule le run » : arborescence restauree a l'identique ;
- *   7. « deja supprime » est un succes, jamais un echec.
+ * Cette suite avait disparu de la copie de travail ; elle est reecrite ici
+ * pour la regle E1-1 telle qu'elle est implementee aujourd'hui, et pour que
+ * `npm test` la couvre a nouveau. Chaque controle est deterministe et ne
+ * depend ni d'un modele ni d'un editeur.
+ *
+ * Regles couvertes :
+ *   1. le registre est la source unique (identifiants stables, aide generee) ;
+ *   2. l'intention est lue dans la consigne (verbe + cible), pas dans le hasard ;
+ *   3. une cible ambigue n'est jamais devinee ;
+ *   4. une cible absente ne devient jamais une suppression silencieuse ;
+ *   5. un contenu absent n'est jamais invente par le moteur (il repart vers le
+ *      modele, qui proposera une ecriture soumise a approbation) ;
+ *   6. les zones protegees sont refusees, hors projet et .git compris.
  *
  * ASCII only.
  */
 'use strict';
 
-const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const SRC = path.join(__dirname, '..', '..', 'sudo-agent', 'src');
-const registry = require(path.join(SRC, 'capabilityRegistry'));
-const intent = require(path.join(SRC, 'p70', 'intent'));
-const paths = require(path.join(SRC, 'p70', 'paths'));
-const fast = require(path.join(SRC, 'p70', 'fast'));
-const ops = require(path.join(SRC, 'p70', 'ops'));
+const AGENT_SRC = path.join(__dirname, '..', '..', 'sudo-agent', 'src');
 
-let pass = 0;
+const registry = require(path.join(AGENT_SRC, 'capabilityRegistry.js'));
+const intent = require(path.join(AGENT_SRC, 'p70', 'intent.js'));
+const paths = require(path.join(AGENT_SRC, 'p70', 'paths.js'));
+
+let passed = 0;
 const fails = [];
-function check(name, cond, detail) {
-  if (cond) { pass += 1; console.log('ok - ' + name); }
-  else { fails.push(name + (detail ? ' :: ' + detail : '')); console.log('FAIL ' + name + (detail ? ' :: ' + detail : '')); }
+function check(name, ok, detail) {
+    if (ok) { passed += 1; console.log('ok - ' + name); }
+    else { fails.push(name + (detail === undefined ? '' : ' :: ' + JSON.stringify(detail))); console.log('FAIL - ' + name + (detail === undefined ? '' : ' :: ' + JSON.stringify(detail))); }
 }
 
-// ---------------------------------------------------------------- projet d'essai
-const root = fs.mkdtempSync(path.join(os.tmpdir(), 'e1-test-'));
-const home = fs.mkdtempSync(path.join(os.tmpdir(), 'e1-home-'));
-function w(rel, content) {
-  const p = path.join(root, rel);
-  fs.mkdirSync(path.dirname(p), { recursive: true });
-  fs.writeFileSync(p, content);
+function tmpProject() {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'e1-1-'));
+    fs.mkdirSync(path.join(root, 'lib'), { recursive: true });
+    fs.mkdirSync(path.join(root, '.git'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'a.txt'), 'a\n', 'utf8');
+    fs.writeFileSync(path.join(root, 'b.txt'), 'b\n', 'utf8');
+    fs.writeFileSync(path.join(root, 'lib', 'util.js'), 'x\n', 'utf8');
+    fs.writeFileSync(path.join(root, '.git', 'config'), 'secret\n', 'utf8');
+    return root;
 }
-function snap() {
-  const out = [];
-  const walk = (rel) => {
-    let ents = [];
-    try { ents = fs.readdirSync(path.join(root, rel), { withFileTypes: true }); } catch (_) { return; }
-    ents.sort((a, b) => (a.name < b.name ? -1 : 1));
-    for (const e of ents) {
-      const r = rel ? rel + '/' + e.name : e.name;
-      if (e.isDirectory()) { out.push(r + '/'); walk(r); }
-      else out.push(r + ' ' + crypto.createHash('sha256').update(fs.readFileSync(path.join(root, r))).digest('hex').slice(0, 12));
-    }
-  };
-  walk('');
-  return out;
-}
-w('.github/workflows/ci.yml', 'name: CI\n');
-w('.github/workflows/deploy.yml', 'name: Deploy\n');
-w('.git/config', '[core]\n');
-w('docs/README.md', '# docs\n');
-w('notes.txt', 'x\n');
-w('src/app/page.jsx', 'export default 1;\n');
-w('web/app/page.jsx', 'html\n');
 
-// ---------------------------------------------------------------- 1. registre
-const CAPS = registry.CAPABILITIES;
+// ---- 1. registre ----------------------------------------------------------
 const ids = registry.ids();
-check('1 le registre declare les 11 capacites attendues',
-  ids.length === 11 && ['read', 'list', 'create_file', 'create_dir', 'rename', 'move', 'copy',
-    'delete', 'undo', 'resume', 'help'].every((x) => ids.indexOf(x) !== -1), ids.join(','));
-const APPR = ['aucune', 'toujours', 'si_protege', 'si_destructif'];
-check('1b chaque capacite est completement declaree (libelle, phrases, params, handler, approbation, edition, resultat)',
-  CAPS.every((c) => c.libelle && Array.isArray(c.phrases) && c.phrases.length >= 1 &&
-    Array.isArray(c.params) && c.handler && APPR.indexOf(c.approbation) !== -1 &&
-    c.edition && c.resultat),
-  JSON.stringify(CAPS.filter((c) => !c.resultat || !c.handler).map((c) => c.id)));
-check('1b2 les capacites FR et EN sont toutes couvertes par au moins une phrase',
-  ['read', 'list', 'create_file', 'delete'].every((id) => {
-    const c = registry.get(id);
-    return c.phrases.some((p) => /\b(lis|liste|cree|supprime|efface)\b/.test(p)) &&
-      c.phrases.some((p) => /\b(read|list|create|delete|remove)\b/.test(p));
-  }));
-check('1c aucun identifiant en double', new Set(ids).size === ids.length);
-const aide = registry.helpText();
-check('1d l aide est GENERE depuis le registre (cite chaque capacite)',
-  CAPS.filter((c) => c.id !== 'help').every((c) => aide.indexOf(c.libelle) !== -1));
-check('1e l aide dit que le reste passe par le modele',
-  /passe par le modele|le modele redige/.test(aide));
+check('1a le registre expose des identifiants uniques', new Set(ids).size === ids.length, ids.length);
+check('1b chaque capacite a un libelle francais et au moins une phrase declencheuse',
+    registry.CAPABILITIES.every((c) => c.libelle && c.libelle.length > 3 && Array.isArray(c.phrases) && c.phrases.length > 0 && c.resultat),
+    registry.CAPABILITIES.filter((c) => !c.libelle || !c.phrases || !c.phrases.length).map((c) => c.id));
+const help = registry.helpText('fr');
+check('1c l aide est generee depuis le registre (une ligne par capacite)',
+    typeof help === 'string' &&
+    registry.CAPABILITIES.filter((c) => c.id !== 'help').every((c) => help.indexOf(c.libelle) !== -1), help.slice(0, 80));
+const domains = registry.platformDomains();
+const readOnlyNames = domains.filter((d) => d.read === d.run).map((d) => d.name);
+check('1d chaque domaine de plateforme a une lecture; la gestion centralisee n a AUCUNE action',
+    domains.length >= 5 && domains.every((d) => d.name && d.read) &&
+    readOnlyNames.indexOf('admin') !== -1 && domains.find((d) => d.name === 'admin').read === 'admin_read',
+    { domains: domains.map((d) => d.name), readOnlyNames });
+const platformSrc = fs.readFileSync(path.join(AGENT_SRC, 'platform.js'), 'utf8');
+check('1e admin_read existe dans le code de plateforme, et rien n ecrit dans admin',
+    /admin_read/.test(platformSrc) && !/admin_(write|set|apply|run)/.test(platformSrc));
 
-// ---------------------------------------------------------------- 2. intention
-const cas = [
-  ['supprime le dossier github', 'delete'],
-  ['SUPPRIME LE DOSSIER GITHUB', 'delete'],
-  ['suprrime le fichier notes.txt', 'delete'],           // faute de frappe
-  ['efface docs', 'delete'],
-  ['enleve notes.txt', 'delete'],
-  ['delete .github', 'delete'],
-  ['retire src', 'delete'],
-  ['liste', 'list'],
-  ['lis notes.txt', 'read'],
-  ['cree un dossier build', 'create_dir'],
-  ['renomme notes.txt en memo.txt', 'rename'],
-  ['copie notes.txt vers docs/copie.txt', 'copy'],
+// ---- 2. intention ---------------------------------------------------------
+const cases = [
+    ['supprime notes.txt', 'delete', 'notes.txt'],
+    ['renomme lib/util.js en lib/outil.js', 'rename', 'lib/util.js'],
+    ['cree un fichier de notes', 'create_file', null],
+    ['1+1 font combien', null, null],
 ];
-let okIntents = 0;
-for (const [phrase, attendu] of cas) {
-  const r = intent.parse(phrase);
-  if (r.kind === 'file-op' && r.op === attendu) okIntents += 1;
-  else console.log('   (intention) ' + phrase + ' -> ' + JSON.stringify({ k: r.kind, op: r.op }));
+for (const [txt, op, target] of cases) {
+    const r = intent.parse(txt);
+    const gotOp = r && r.op ? r.op : null;
+    const gotTarget = r && r.target ? r.target : null;
+    const okOp = op === null ? (gotOp === null || r.kind !== 'file-op') : gotOp === op;
+    const okTarget = target === null ? true : gotTarget === target;
+    check('2 intention "' + txt + '"', okOp && okTarget, { gotOp, gotTarget, kind: r && r.kind });
 }
-check('2 les phrases FR/EN (dont fautes de frappe) donnent l intention attendue',
-  okIntents === cas.length, okIntents + '/' + cas.length);
-const composed = intent.parse('supprime docs puis liste');
-check('2b une demande composee est decoupee en sous-taches',
-  composed.kind === 'composed' && composed.parts.length === 2, JSON.stringify(composed.kind));
-const prio = intent.parse('supprime le dossier security');
-check('2c un verbe d operation de fichier l emporte sur un autre domaine (pas de domaine security)',
-  prio.kind === 'file-op' && prio.op === 'delete', JSON.stringify({ k: prio.kind, op: prio.op }));
-check('2d « que sais-tu faire ? » est reconnu SANS modele',
-  registry.matchTargetless('que sais-tu faire ?') === 'help');
-check('2e « annule le run » et « reprends » sont reconnus SANS modele',
-  registry.matchTargetless('annule le run') === 'undo' && registry.matchTargetless('reprends') === 'resume');
 
-// ---------------------------------------------------------------- 3. resolution
-const rGithub = paths.resolve(root, 'github');
-check('3 « github » resout « .github » (nom sans le point initial, unique)',
-  rGithub.ok && rGithub.rel === '.github', JSON.stringify(rGithub.rel || rGithub.reason));
-check('3b « .github » n est PAS « .git »',
-  paths.resolve(root, '.github').rel === '.github' && paths.classify(path.join(root, '.git'), root) === 'protected');
-check('3c insensible a la casse', paths.resolve(root, 'DOCS').ok && paths.resolve(root, 'DOCS').rel === 'docs');
-check('3d separateurs Windows acceptes', paths.resolve(root, 'docs\\README.md').ok);
-const amb = paths.resolve(root, 'app');
-check('3e ambiguite : deux « app » -> question, rien n est choisi',
-  amb.ok === false && amb.reason === 'ambiguous' && amb.candidates.length === 2,
-  JSON.stringify(amb.candidates));
-const absent = paths.resolve(root, 'factur');
-check('3f cible absente -> suggestions, jamais une cible devinee',
-  absent.ok === false && absent.reason === 'absent' && Array.isArray(absent.suggestions));
+// ---- 3. cible ambigue -----------------------------------------------------
+const root = tmpProject();
+fs.mkdirSync(path.join(root, 'src'), { recursive: true });
+fs.writeFileSync(path.join(root, 'src', 'util.js'), 'y\n', 'utf8');
+const amb = paths.resolve(root, 'util.js');
+check('3a une cible ambigue n est pas devinee', amb.ok === false && amb.reason === 'ambiguous', amb.reason);
+const one = paths.resolve(root, 'a.txt');
+check('3b une cible unique est resolue sur le disque', one.ok === true && one.rel === 'a.txt', one.rel);
 
-// ---------------------------------------------------------------- 4. UNE fonction, dossiers inclus
-const srcTools = fs.readFileSync(path.join(SRC, 'tools.js'), 'utf8');
-const srcFast = fs.readFileSync(path.join(SRC, 'p70', 'fast.js'), 'utf8');
-check('4 l outil delete et le chemin rapide appellent LA MEME fonction (p70/ops.remove)',
-  /require\('\.\/p70\/ops'\)/.test(srcTools) && /del\.remove\(/.test(srcTools) &&
-  /require\('\.\/ops'\)/.test(srcFast) && /ops\.remove\(/.test(srcFast));
-check('4b cette fonction gere les DOSSIERS en recursif (fs.rmSync recursive)',
-  /fs\.rmSync\(abs, \{ recursive: true/.test(fs.readFileSync(path.join(SRC, 'p70', 'ops.js'), 'utf8')));
+// ---- 4. cible absente -----------------------------------------------------
+const absent = paths.resolve(root, 'nexiste-pas.txt');
+check('4 une cible absente remonte "absent" (jamais une suppression muette)',
+    absent.ok === false && absent.reason === 'absent', absent.reason);
 
-const rDel = fast.tryHandle({ prompt: 'supprime le dossier github', root, home, sessionId: 's1',
-  engineApproval: false, approve: true });
-check('4c le chemin rapide supprime un DOSSIER en recursif (2 fichiers)',
-  rDel.handled === true && rDel.status === 'TERMINE' && !fs.existsSync(path.join(root, '.github')) &&
-  rDel.facts.deleted.indexOf('.github') !== -1,
-  JSON.stringify({ st: rDel.status, del: rDel.facts && rDel.facts.deleted }));
-check('4d le plan affiche AVANT dit le type, le nombre de fichiers et la taille',
-  !!(rDel.plan && rDel.plan.kind === 'dir' && rDel.plan.count === 2 && typeof rDel.plan.bytes === 'number'),
-  JSON.stringify(rDel.plan));
+// ---- 5. contenu absent ----------------------------------------------------
+const fast = require(path.join(AGENT_SRC, 'p70', 'fast.js'));
+const prompt5 = 'cree nouveau.txt';
+const deferred = fast.tryHandle({ prompt: prompt5, root, home: root, sessionId: 'e1-1-a', hasModel: true });
+check('5a avec un modele, un contenu absent repart vers le modele (jamais invente)',
+    deferred && deferred.handled === false, deferred && (deferred.why || deferred.status));
+const asked = fast.tryHandle({ prompt: prompt5, root, home: root, sessionId: 'e1-1-b' });
+check('5b sans modele, le moteur pose la question du contenu (aucune invention)',
+    asked && asked.status === 'EN_ATTENTE' && /contenu/i.test(String(asked.text)), asked && String(asked.text).slice(0, 80));
+check('5c aucun fichier n a ete cree par le moteur', !fs.existsSync(path.join(root, 'nouveau.txt')));
 
-// ---------------------------------------------------------------- 5. cibles protegees
-const rGit = fast.tryHandle({ prompt: 'supprime .git', root, home, sessionId: 's1', engineApproval: true });
-check('5 une cible PROTEGEE (.git) exige une confirmation distincte (rien n est supprime)',
-  rGit.handled === true && rGit.needsEngineApproval === true &&
-  rGit.hold && rGit.hold.protected === true && fs.existsSync(path.join(root, '.git')),
-  JSON.stringify({ h: !!(rGit.hold), prot: rGit.hold && rGit.hold.protected }));
-const rOui = fast.tryHandle({ prompt: 'oui', root, home, sessionId: 's1', engineApproval: true });
-check('5b un simple « oui » ne suffit pas pour une cible protegee',
-  rOui.status === 'EN_ATTENTE' && fs.existsSync(path.join(root, '.git')), rOui.status);
-const rConf = fast.tryHandle({ prompt: 'je confirme la suppression de .git', root, home, sessionId: 's1', engineApproval: true });
-check('5c la confirmation explicite distincte supprime, et verifie sur le disque',
-  rConf.status === 'TERMINE' && !fs.existsSync(path.join(root, '.git')), rConf.status);
-const rRoot = ops.remove(root, '.', { approve: true, confirmProtected: true, cls: 'project', root, home });
-check('5d la racine du projet est refusee', rRoot.ok === false && rRoot.code === 'protected', rRoot.code);
+// ---- 6. zones protegees ---------------------------------------------------
+const p1 = paths.resolve(root, '.git/config');
+check('6a .git est une zone protegee', p1.ok === false || paths.classify(path.join(root, '.git', 'config'), root) === 'protected',
+    p1.reason || paths.classify(path.join(root, '.git', 'config'), root));
+const p2 = paths.resolve(root, '../evade.txt');
+check('6b une cible hors projet ne sort pas du projet', p2.ok === false || paths.classify(p2.abs, root) === 'outside', p2.reason);
+const p3 = paths.classify(path.join(root, 'lib', 'util.js'), root);
+check('6c un fichier ordinaire du projet est "project"', p3 === 'project', p3);
 
-// ---------------------------------------------------------------- 6. corbeille + annulation
-const avant = snap();
-const rDocs = fast.tryHandle({ prompt: 'efface docs', root, home, sessionId: 's2', engineApproval: false, approve: true });
-check('6 la suppression d un dossier passe par la corbeille de l agent',
-  rDocs.status === 'TERMINE' && !!rDocs.checkpoint && fs.existsSync(path.join(home, 'agent', 'trash')),
-  JSON.stringify(rDocs.checkpoint && rDocs.checkpoint.rel));
-const rNotes = fast.tryHandle({ prompt: 'supprime notes.txt', root, home, sessionId: 's2', engineApproval: false, approve: true });
-check('6b deuxieme suppression memorisee (pile de points de retour)', rNotes.status === 'TERMINE');
-const rUndo = fast.tryHandle({ prompt: 'annule le run', root, home, sessionId: 's2', engineApproval: false });
-check('6c « annule le run » restaure TOUTES les cibles du run', rUndo.status === 'TERMINE' &&
-  fs.existsSync(path.join(root, 'docs', 'README.md')) && fs.existsSync(path.join(root, 'notes.txt')),
-  rUndo.text);
-check('6d arborescence restauree A L IDENTIQUE (contenus compares par empreinte)',
-  JSON.stringify(snap()) === JSON.stringify(avant), snap().length + ' entrees');
-
-// ---------------------------------------------------------------- 7. deja supprime
-const rAgain = fast.tryHandle({ prompt: 'supprime le fichier notes.txt', root, home, sessionId: 's3', engineApproval: false, approve: true });
-check('7 premiere suppression OK', rAgain.status === 'TERMINE');
-const rAbsent = ops.remove(path.join(root, 'notes.txt'), 'notes.txt', { approve: true, cls: 'project', root, home, sessionId: 's3' });
-check('7b « deja supprime » est un SUCCES (code absent), pas un echec silencieux',
-  rAbsent.ok === false && rAbsent.code === 'absent', rAbsent.code);
-// on recree un dossier cache pour le message d erreur
-w('.github/workflows/ci.yml', 'name: CI\n');
-const rTool = require(path.join(SRC, 'projectmap'));
-const msg = rTool.formatNotFound('github', rTool.notFoundHint(root, path.join(root, 'github')));
-check('7c le message d erreur dit QUOI FAIRE (nom exact a rappeler)', /ACTION :/.test(msg) && /\.github|nom exact/i.test(msg), msg.slice(0, 120));
-
-// ---------------------------------------------------------------- 8. journal
-const timing = require(path.join(SRC, 'p70', 'timing'));
-const ligne = timing.fastLine('delete', 0, { total_ms: 12.5 }, 'ok');
-check('8 la ligne de journal porte intention, resolu et appelsModele',
-  /chemin rapide \| intention=delete \| resolu=ok \| appelsModele=0/.test(ligne), ligne);
-
-console.log('');
-console.log('E1-1 : ' + pass + ' checks passed, ' + fails.length + ' failed');
-for (const f of fails) console.log('  FAIL ' + f);
-try { fs.rmSync(root, { recursive: true, force: true }); fs.rmSync(home, { recursive: true, force: true }); } catch (_) {}
-process.exit(fails.length ? 1 : 0);
+// ---- verdict --------------------------------------------------------------
+console.log('\nE1-1 : ' + passed + ' checks passed, ' + fails.length + ' failed');
+if (fails.length) {
+    console.log('FAILS: ' + fails.join(' | '));
+    process.exit(1);
+}

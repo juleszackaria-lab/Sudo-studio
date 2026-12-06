@@ -23,13 +23,20 @@ const execPromise = promisify(exec);
 async function detectTool(cmd, name) {
   try {
     const { stdout } = await execPromise(cmd, { timeout: 5000 });
-    return {
-      name,
-      installed: true,
-      version: stdout.trim().split('\n')[0].replace(/^v/, '')
-    };
+    const version = stdout.trim().split('\n')[0].replace(/^v/, '');
+    // E1-2 (P-R) : le CHEMIN de l outil est demande par l utilisateur ("outil,
+    // version, chemin"). Il est resolu par where/which, une requete par outil,
+    // et reste null s il est introuvable (aucune invention).
+    let binPath = null;
+    try {
+      const isWin = process.platform === 'win32';
+      const exe = cmd.trim().split(/\s+/)[0];
+      const { stdout: out } = await execPromise((isWin ? 'where ' : 'which ') + exe, { timeout: 3000 });
+      binPath = String(out || '').trim().split(/\r?\n/)[0] || null;
+    } catch (_) { binPath = null; }
+    return { name, installed: true, version, path: binPath };
   } catch (_) {
-    return { name, installed: false, version: null };
+    return { name, installed: false, version: null, path: null };
   }
 }
 

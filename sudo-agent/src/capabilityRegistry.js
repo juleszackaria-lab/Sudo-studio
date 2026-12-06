@@ -108,28 +108,152 @@ const CAPABILITIES = [
   },
 ];
 
-const BY_ID = new Map(CAPABILITIES.map((c) => [c.id, c]));
+
+// ---------------------------------------------------------------------------
+// E1-2 : les FONCTIONS DU LOGICIEL, appelees par le MOTEUR (pont de plateforme).
+// Aucune de ces capacites n'appelle le modele : le pont lit l'etat reel et rend
+// un resume francais deterministe. L'edition est respectee par platform.run
+// (une fonction hors edition repond "non incluse dans votre edition").
+//
+// domain/tool : nom du domaine et outils de plateforme (voir platform.js).
+// lecture seulement sauf mention ; les actions qui MODIFIENT (AutoFix,
+// generation DevOps, correction) passent par l'approbation existante.
+const PLATFORM = [
+  {
+    id: 'project_analysis', libelle: 'Analyser le projet (structure, langages, tests, CI)',
+    domain: 'analysis', tool: 'project_analysis_run', read: 'project_analysis_read',
+    mots: ['analyse', 'reanalyse', 'reanalyser', 'reanalyze', 'analysis', 'etat du projet',
+      'structure du projet', 'cartographie', 'project analysis', 'analyse du projet'],
+    phrases: ['analyse le projet', 'etat du projet', 'structure',
+      'analyse the project', 'project status'],
+    params: [], feature: null, approbation: 'aucune', edition: 'toutes',
+    resultat: 'fichiers, dossiers, lignes, langages, tests, CI, README et points a ameliorer ' +
+      '(faits lus sur le disque)',
+  },
+  {
+    id: 'doctor', libelle: 'System Doctor (diagnostic de la machine et des outils)',
+    domain: 'doctor', tool: 'doctor_run', read: 'doctor_read',
+    mots: ['diagnostic', 'doctor', 'sante', 'sante du systeme', 'system doctor',
+      'ce qui manque', 'qu est ce qui manque', 'what is missing'],
+    phrases: ['lance le system doctor', 'qu est-ce qui manque', 'diagnostic',
+      'run the system doctor', 'what is missing'],
+    params: [], feature: 'doctor', approbation: 'aucune', edition: 'toutes',
+    resultat: 'score, liste des verifications, composants manquants et correctif propose ' +
+      '(AutoFix : installation JAMAIS automatique, approbation explicite exigee)',
+  },
+  {
+    id: 'devops', libelle: 'DevOps du projet (pipelines CI, Dockerfile, compose)',
+    domain: 'devops', tool: 'devops_read', read: 'devops_read',
+    mots: ['devops', 'pipeline', 'pipelines', 'ci/cd', 'cicd', 'github actions',
+      'dockerfile', 'docker', 'compose', 'integration continue'],
+    phrases: ['montre le pipeline CI', 'pipeline', 'dockerfile', 'show the CI pipeline'],
+    params: [], feature: 'devops', approbation: 'aucune', edition: 'toutes',
+    resultat: 'fichiers de pipeline trouves, taille, nombre d etapes, erreurs de syntaxe YAML',
+  },
+  {
+    id: 'environment', libelle: 'Environnement de developpement (SDK, outils, versions)',
+    domain: 'environment', tool: 'environment_read', read: 'environment_read',
+    mots: ['environnement', 'environment', 'sdk', 'versions', 'outils installes',
+      'prerequis', 'toolchain'],
+    phrases: ['quel est mon environnement', 'mon environnement', 'outils installes', 'versions',
+      'what is my environment'],
+    params: [], feature: 'environment', approbation: 'aucune', edition: 'toutes',
+    resultat: 'versions detectees, outils presents et absents (lecture reelle)',
+  },
+  {
+    id: 'logs', libelle: 'Journaux (erreurs recentes, avertissements)',
+    domain: 'logs', tool: 'logs_read', read: 'logs_read',
+    mots: ['logs', 'log', 'journaux', 'journal', 'erreurs', 'erreur', 'erreurs recentes',
+      'incidents', 'plantages', 'traces', 'trace', 'avertissements'],
+    phrases: ['montre les erreurs recentes', 'logs', 'journaux', 'show recent errors'],
+    params: [{ nom: 'niveau', obligatoire: false }, { nom: 'lignes', obligatoire: false }],
+    feature: null, approbation: 'aucune', edition: 'toutes',
+    resultat: 'lignes ERROR/WARN des journaux agent, runtime et backend (secrets masques)',
+  },
+  {
+    id: 'license', libelle: 'Licence et edition (fonctions incluses)',
+    domain: 'license', tool: 'license_status', read: 'license_status',
+    mots: ['licence', 'license', 'edition', 'abonnement', 'formule'],
+    phrases: ['quelle licence', 'mon edition', 'licence', 'which license'],
+    params: [], feature: null, approbation: 'aucune', edition: 'toutes',
+    resultat: 'edition lue sur le backend, fonctions incluses, etat de la verification',
+  },
+  {
+    id: 'extensions', libelle: 'Extensions actives (MCP, skills, commandes, agents)',
+    domain: 'extensions', tool: 'extensions_list', read: 'extensions_list',
+    mots: ['extensions', 'extension', 'mcp', 'skills', 'skill', 'greffons', 'plugins',
+      'commandes', 'agents configures'],
+    phrases: ['extensions actives', 'mcp', 'skills', 'show extensions'],
+    params: [], feature: null, approbation: 'aucune', edition: 'toutes',
+    resultat: 'inventaire local des MCP, skills, commandes et agents (aucun appel modele)',
+  },
+  {
+    id: 'runtime', libelle: 'Runtime (modele charge, memoire, serveur local)',
+    domain: 'runtime', tool: 'runtime_status', read: 'runtime_status',
+    mots: ['runtime', 'moteur', 'moteur local', 'modele local', 'local model', 'modele charge',
+      'ram', 'memoire', 'serveur local', 'backend'],
+    phrases: ['modele charge', 'montre le runtime', 'ram', 'which model is loaded'],
+    params: [], feature: null, approbation: 'aucune', edition: 'toutes',
+    resultat: 'joignabilite du runtime local, modele charge, etat du superviseur',
+  },
+  {
+    id: 'admin', libelle: 'Gestion centralisee en lecture (utilisateurs, politiques)',
+    domain: 'admin', tool: 'admin_read', read: 'admin_read',
+    mots: ['utilisateurs', 'users', 'politiques', 'policies', 'equipe', 'membres'],
+    phrases: ['montre les utilisateurs', 'les politiques', 'utilisateurs',
+      'show users', 'policies'],
+    params: [], feature: 'admin', approbation: 'aucune', edition: 'business',
+    resultat: 'utilisateurs et politiques lus sur le backend ; hors edition : ' +
+      '"non incluse dans votre edition"',
+  },
+  {
+    id: 'audit', libelle: 'Audit de securite (secrets, dependances) et correctifs proposes',
+    domain: 'security', tool: 'security_audit_run', read: 'security_audit_read',
+    mots: ['audit', 'securite', 'security', 'failles', 'vulnerabilites'],
+    phrases: ['audit de securite', 'analyse les failles', 'security audit'],
+    params: [], feature: 'security', approbation: 'aucune', edition: 'toutes',
+    resultat: 'score, secrets et dependances vulnerables, correctifs deterministes proposes ' +
+      'avec diff et approbation',
+  },
+];
+
+const BY_ID = new Map(CAPABILITIES.concat(PLATFORM).map((c) => [c.id, c]));
 
 function get(id) {
   return BY_ID.get(String(id || '')) || null;
 }
 
 function ids() {
-  return CAPABILITIES.map((c) => c.id);
+  return CAPABILITIES.concat(PLATFORM).map((c) => c.id);
+}
+
+function platform() {
+  return PLATFORM.slice();
+}
+
+/** Domaines du pont de plateforme, derives du registre (source unique). */
+function platformDomains() {
+  return PLATFORM.map((c) => ({ name: c.domain, words: c.mots.slice(),
+    read: c.read || c.tool, run: c.tool }));
 }
 
 /** Texte de " que sais-tu faire ? ", genere depuis le registre. */
 function helpText(opts) {
   opts = opts || {};
-  const lignes = CAPABILITIES.filter((c) => c.id !== 'help').map((c, i) => {
-    const appr = c.approbation === 'aucune' ? ''
-      : (c.approbation === 'si_destructif' ? ' (approbation demandee avant d agir)'
-        : ' (confirmation exigee)');
-    return (i + 1) + '. ' + c.libelle + appr + ' - ex. : "' + c.phrases[0] + '"';
-  });
+  const apprOf = (c) => (c.approbation === 'aucune' ? ''
+    : (c.approbation === 'si_destructif' ? ' (approbation demandee avant d agir)'
+      : ' (confirmation exigee)'));
+  const lignes = CAPABILITIES.filter((c) => c.id !== 'help').map((c, i) =>
+    (i + 1) + '. ' + c.libelle + apprOf(c) + ' - ex. : "' + c.phrases[0] + '"');
+  const plat = PLATFORM.map((c, i) =>
+    (lignes.length + i + 1) + '. ' + c.libelle +
+      (c.edition && c.edition !== 'toutes' ? ' (edition ' + c.edition + ')' : '') +
+      ' - ex. : "' + c.phrases[0] + '"');
   return ['Je peux faire ces operations sans modele (le moteur decide, le modele redige) :']
     .concat(lignes)
-    .concat(['', 'Tout le reste (analyse, audit, explication, code) passe par le modele, ' +
+    .concat(['', 'Fonctions du logiciel (resultat lu, jamais invente) :'])
+    .concat(plat)
+    .concat(['', 'Tout le reste (explication, code, redaction) passe par le modele, ' +
       'et le moteur verifie ensuite sur le disque.']).join('\n');
 }
 
@@ -156,4 +280,4 @@ function matchTargetless(text) {
   return null;
 }
 
-module.exports = { CAPABILITIES, get, ids, helpText, matchTargetless };
+module.exports = { CAPABILITIES, PLATFORM, get, ids, platform, platformDomains, helpText, matchTargetless };

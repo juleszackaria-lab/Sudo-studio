@@ -42,6 +42,10 @@ const suites = fs.readdirSync(testsDir)
 // partagee, corbeille/annulation). Environ 0,2 s, aucun reseau, aucun modele :
 // elle est rejouee ici pour que le moteur de decision reste couvert par la CI.
 suites.push({ file: path.join(testsDir, 'test-e1-1.js'), cwd: testsDir });
+// E1-2 / E1-3 : suites PURE de l etape 2 et 3 (registre, panneau, changements,
+// manifeste de build et recette). Quelques secondes, aucun reseau.
+suites.push({ file: path.join(testsDir, 'test-e1-2.js'), cwd: testsDir });
+suites.push({ file: path.join(testsDir, 'test-e1-3.js'), cwd: testsDir });
 
 suites.push({ file: path.join(repoRoot, 'test-extension-complete.js'), cwd: repoRoot });
 

@@ -1,0 +1,26 @@
+diff --git a/.github/workflows/03-package.yml b/.github/workflows/03-package.yml
+index b2fb533..3410af0 100644
+--- a/.github/workflows/03-package.yml
++++ b/.github/workflows/03-package.yml
+@@ -672,6 +672,8 @@ jobs:
+             '',
+             '[Files]',
+             'Source: "build\SudoStudio\*"; DestDir: "{app}"; Flags: recursesubdirs',
++            '; E1-3 : ligne explicite, le manifeste ne doit jamais dependre d un filtre',
++            'Source: "build\SudoStudio\build-manifest.json"; DestDir: "{app}"; Flags: ignoreversion',
+             '',
+             '[InstallDelete]',
+             'Type: filesandordirs; Name: "{app}\extensions\sudo-ai"',
+@@ -706,6 +708,12 @@ jobs:
+           } else {
+             Write-Warning "Wizard bitmaps missing - installer will use default wizard images."
+           }
++          # E1-3 : pas de paquet sans manifeste de build (sinon agent.log dit
++          # "agent=inconnu backend=inconnu runtime=inconnu | manifest=absent").
++          if (-not (Test-Path 'build\SudoStudio\build-manifest.json')) {
++            Write-Error 'build-manifest.json absent de build\SudoStudio : paquet refuse (E1-3)'
++            exit 1
++          }
+           $lines | Out-File -FilePath "installer.iss" -Encoding ASCII
+           Write-Host "installer.iss created."
+           Get-Content "installer.iss"

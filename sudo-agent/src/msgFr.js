@@ -39,13 +39,37 @@ const MESSAGES = {
   denied: "Refuse par l'operateur",
 };
 
+/** Noms francais des fonctions de plateforme lues par le moteur. */
+const OUTILS = {
+  project_analysis_run: 'analyse du projet', project_analysis_read: 'analyse du projet',
+  doctor_run: 'System Doctor', doctor_read: 'System Doctor',
+  devops_read: 'DevOps du projet', environment_read: 'environnement',
+  logs_read: 'journaux', license_status: 'licence', extensions_list: 'extensions',
+  runtime_status: 'runtime', admin_read: 'gestion centralisee',
+  security_audit_run: 'audit de securite', security_audit_read: 'audit de securite',
+};
+
 /** Traduit un code ; renvoie une phrase neutre si le code est inconnu. */
 function fr(code) {
   const k = String(code == null ? '' : code);
   if (!k) return '';
   // P72-D19 : un code NON repertorie ne doit pas non plus apparaitre a l ecran.
   // La phrase reste neutre ; le code brut vit dans le journal et dans le JSON.
-  return MESSAGES[k] || 'Statut interne non repertorie (le journal garde le code exact)';
+  if (MESSAGES[k]) return MESSAGES[k];
+  // E1-2 : les fonctions du LOGICIEL ont leur propre vocabulaire. Le code exact
+  // reste dans le journal ; l'ecran lit une phrase juste.
+  if (/^plateforme_/.test(k)) {
+    const outil = k.replace(/^plateforme_/, '').replace(/_(ok|empty|platform_error|not_in_edition)$/, '');
+    const frOutil = OUTILS[outil] || outil.replace(/_/g, ' ');
+    if (/_not_in_edition$/.test(k)) return 'Fonction non incluse dans votre edition (' + frOutil + ')';
+    if (/_platform_error$/.test(k)) return 'La fonction ' + frOutil + ' n a pas pu repondre';
+    if (/_empty$/.test(k)) return 'La fonction ' + frOutil + ' n a rien renvoye';
+    return 'Termine par la fonction ' + frOutil + ' (sans modele)';
+  }
+  if (/^p70_/.test(k)) return 'Termine par le moteur (sans modele)';
+  if (/^audit$/.test(k)) return 'Audit de securite (sans modele)';
+  if (/^calc$/.test(k)) return 'Calcul (sans modele)';
+  return 'Statut interne non repertorie (le journal garde le code exact)';
 }
 
 /** Vrai si le code est connu (utile aux tests de couverture). */
@@ -59,6 +83,13 @@ function describeEvent(evt) {
     if (out.status && known(out.status)) out.statusText = fr(out.status);
     const rs = out.stopReason || out.reason;
     if (rs) out.reasonText = fr(rs);
+    // E1-2 : un refus d'EDITION n'est pas un echec de la demande : la ligne de
+    // statut doit le dire, sinon l'utilisateur lit "pas terminee" pour une
+    // fonction simplement absente de sa licence.
+    if (rs && /_not_in_edition$/.test(String(rs))) {
+      out.statusText = out.reasonText;
+      out.reasonText = '';
+    }
     if (out.error && typeof out.error === 'object' && out.error.code) out.error.text = fr(out.error.code);
     else if (typeof out.error === 'string' && known(out.error)) out.errorText = fr(out.error);
   } catch (_) { /* jamais bloquant */ }

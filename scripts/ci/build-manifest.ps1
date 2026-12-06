@@ -152,6 +152,8 @@ try {
     if ($m) { $issVer = $m.Matches[0].Groups[1].Value }
 } catch {}
 $packDate = (Get-Date).ToUniversalTime().ToString('o')
+# E1-3 : date de BUILD distincte de l en-tete de version (lisible telle quelle).
+$buildAt = $packDate
 # P42(4): build number on the extension detail page (it renders README.md).
 $rmdPath = Join-Path $BuildDir 'extensions\sudo-ai\README.md'
 $rmdFooter = ("`n`n---`nBuild: {0} | commit {1} | {2}`n" -f $issVer, $SudoStudioCommit, $packDate)
@@ -160,6 +162,7 @@ Write-Host ("[MANIFEST] README stamped: Build {0} commit {1}" -f $issVer, $SudoS
 $mf = [ordered]@{
     version            = $issVer
     date               = $packDate
+    built_at           = $buildAt
     sudo_studio_commit = $SudoStudioCommit
     packager_commit    = $PackagerCommit
     files              = [ordered]@{
@@ -199,5 +202,21 @@ $mf = [ordered]@{
 # ce qui cassait JSON.parse cote agent et extension).
 $mfJson = ($mf | ConvertTo-Json -Depth 8)
 [System.IO.File]::WriteAllText((Join-Path $BuildDir 'build-manifest.json'), $mfJson, (New-Object System.Text.UTF8Encoding($false)))
+# -- 5. E1-3 : le manifeste ecrit doit etre relu et tenir la promesse -----------
+# (a) les trois composants livrables portent un SHA de commit COMPLET (40) ;
+# (b) le build a une date ISO ;
+# (c) il est bien a la RACINE du dossier de build (donc livre dans le paquet :
+#     installer.iss refuse de compiler sans lui).
+$mfPath = Join-Path $BuildDir 'build-manifest.json'
+if (-not (Test-Path $mfPath)) { Deny 'build-manifest.json absent du dossier de build apres ecriture' }
+$back = $null
+try { $back = [System.IO.File]::ReadAllText($mfPath) | ConvertFrom-Json } catch { Deny ('build-manifest.json illisible apres ecriture: ' + $_.Exception.Message) }
+foreach ($k in @('agent', 'backend', 'runtime')) {
+    $c = [string]$back.components.$k.commit
+    if ($c -notmatch '^[0-9a-f]{40}$') { Deny ("components.{0}.commit n est pas un SHA complet de 40 caracteres : '{1}'" -f $k, $c) }
+}
+if (-not $back.built_at -or [string]$back.built_at -notmatch '^\d{4}-\d{2}-\d{2}T') { Deny ('built_at manquant ou invalide : ' + [string]$back.built_at) }
+if ([string]$back.sudo_studio_commit -notmatch '^[0-9a-f]{40}$') { Deny ('sudo_studio_commit n est pas un SHA complet : ' + [string]$back.sudo_studio_commit) }
+Write-Host ("[MANIFEST] E1-3: sha complets agent={0} backend={1} runtime={2} built_at={3}" -f $back.components.agent.commit, $back.components.backend.commit, $back.components.runtime.commit, $back.built_at)
 Write-Host ("[MANIFEST] PASS: {0} ss={1} backend=run{2} runtime=run{3} brand=P20-OK" -f $issVer, $SudoStudioCommit, $BackendRunId, $RuntimeRunId)
 exit 0

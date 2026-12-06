@@ -164,6 +164,8 @@ const adminRoutes       = safeRequire('./routes/admin.routes',       'admin');
 const emulatorRoutes    = safeRequire('./routes/emulator.routes',    'emulator');
 const monitorRoutes     = safeRequire('./routes/monitor.routes',     'monitor');
 const systemRoutes      = safeRequire('./routes/system.routes',      'system');
+// E1-3 : l agent lit l edition sur /api/platform/edition (route absente avant).
+const platformRoutes    = safeRequire('./routes/platform.routes',    'platform');
 const authRoutes        = safeRequire('./routes/auth.routes',        'auth');
 const environmentRoutes = safeRequire('./routes/environment.routes', 'environment');
 const projectRoutes     = safeRequire('./routes/project.routes',     'project');
@@ -251,6 +253,7 @@ app.use('/', adminRoutes);
 app.use('/', emulatorRoutes);
 app.use('/', monitorRoutes);
 app.use('/', systemRoutes);
+app.use('/', platformRoutes);
 app.use('/', environmentRoutes);
 app.use('/', projectRoutes);
 app.use('/', devopsRoutes);

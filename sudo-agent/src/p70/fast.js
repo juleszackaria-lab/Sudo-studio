@@ -146,6 +146,57 @@ function doRename(root, fromAbs, fromRel, toAbs, toRel, copyOnly) {
        : 'ECHEC : operation non confirmee sur le disque.', { facts });
 }
 
+
+// ---------------------------------------------------------------------------
+// E1-2 : CORRECTION DETERMINISTE proposee par l'audit (entrees manquantes dans
+// .gitignore). Le contenu est calcule par le moteur (biz.mkignorePlan) ; rien
+// n'est ecrit sans approbation, et le diff est joint a la demande.
+const GI_FIX_RE = /\bgitignore\b/i;
+function isGitignoreFix(prompt) {
+  const t = String(prompt || '');
+  if (!GI_FIX_RE.test(t)) return false;
+  return /\b(corrige|corriger|repare|reparer|complete|completer|ajoute|ajouter|fix|add|applique|appliquer)\b/i.test(t);
+}
+
+function doGitignoreFix(input) {
+  const root = input.root;
+  const biz = require('../biz');
+  let plan = null;
+  try { plan = biz.mkignorePlan(root); } catch (e) {
+    return report('ECHEC', 'gitignore : ' + String((e && e.message) || e).slice(0, 120));
+  }
+  if (!plan || !plan.ok) return report('ECHEC', 'gitignore : ' + String((plan && plan.error) || 'analyse impossible'));
+  if (!plan.added.length) {
+    return report('TERMINE', 'Le .gitignore contient deja toutes les entrees attendues (' +
+      (plan.stacks.join('+') || 'base') + '). Rien a ajouter.', { alreadyDone: true });
+  }
+  const diff = plan.added.map((l) => '+' + l).join('\n');
+  const summary = 'Ajouter ' + plan.added.length + ' entree(s) au .gitignore (' +
+    (plan.stacks.join('+') || 'base') + ') : ' + plan.added.slice(0, 6).join(', ') +
+    (plan.added.length > 6 ? '...' : '');
+  const request = { id: 'gi-' + input.sessionId + '-' + Date.now(), tool: 'mkignore',
+    summary: summary, pattern: { text: '.gitignore' }, diff: diff };
+  if (input.approve === true) {
+    const r = biz.mkignore(root);
+    const there = fs.existsSync(path.join(root, '.gitignore'));
+    const facts = { deleted: [], created: [], modified: there ? ['.gitignore'] : [] };
+    return report(r.ok && there ? 'TERMINE' : 'ECHEC',
+      r.ok && there
+        ? 'Applique : ' + r.added.length + ' entree(s) ajoutee(s) au .gitignore (verifie sur le disque).'
+        : 'ECHEC : le .gitignore n a pas ete modifie.',
+      { facts, diff: diff, checkpoint: null });
+  }
+  if (input.engineApproval) {
+    PENDING.set(input.sessionId, { gitignore: true, root: root, ts: Date.now() });
+    return { handled: true, needsEngineApproval: true, status: 'EN_ATTENTE', modelCalls: 0,
+      intention: 'audit', text: verified.resultLine('EN_ATTENTE', summary),
+      request: request, hold: { kind: 'gitignore', root: root, sessionId: input.sessionId, diff: diff }, diff: diff };
+  }
+  PENDING.set(input.sessionId, { gitignore: true, root: root, ts: Date.now() });
+  return report('EN_ATTENTE', summary + '\n' + diff +
+    '\nRepondez "oui" pour appliquer, "non" pour annuler.', { needsApproval: true, diff: diff });
+}
+
 /**
  * Traite une consigne si elle est une operation de base.
  * Renvoie {handled:false, why} sinon (le tour continue normalement).
@@ -170,6 +221,14 @@ function tryHandle(input) {
           '". Dites "annule le run" pour le restaurer, ou donnez la prochaine operation.'
         : 'Rien a reprendre : aucun run interrompu ni point de retour pour cette session.',
       { capability: 'resume' });
+  }
+
+  // E1-2 : correction deterministe du .gitignore (proposee par l'audit).
+  if (isGitignoreFix(prompt)) {
+    const out = doGitignoreFix({ root: input.root, sessionId: sid,
+      approve: !!input.approve, engineApproval: !!input.engineApproval });
+    out.timing = t.finish();
+    return out;
   }
 
   // P70-B7 : "annule le run" restaure la derniere cible supprimee.
@@ -204,6 +263,17 @@ function tryHandle(input) {
   const pend = PENDING.get(sid);
   // E1-1 : une cible PROTEGEE (.git, node_modules) exige une confirmation
   // DISTINCTE de l approbation ordinaire : un "oui" ne suffit pas.
+  // E1-2 : "oui" applique une correction .gitignore en attente.
+  if (pend && pend.gitignore && CONFIRM_RE.test(prompt)) {
+    PENDING.delete(sid);
+    const out = doGitignoreFix({ root: pend.root || input.root, sessionId: sid, approve: true });
+    out.timing = t.finish();
+    return out;
+  }
+  if (pend && pend.gitignore && CANCEL_RE.test(prompt)) {
+    PENDING.delete(sid);
+    return report('TERMINE', 'Correction annulee : le .gitignore n a pas ete touche.', { alreadyDone: true });
+  }
   if (pend && pend.protected && PROTECT_CONFIRM_RE.test(prompt)) {
     PENDING.delete(sid);
     const r = ops.remove(pend.abs, pend.rel, { approve: true, confirmProtected: true,
@@ -289,10 +359,24 @@ function handleOne(step, input, t) {
   if (op === 'create_file' || op === 'create_dir') {
     // "cree X avec ce contenu" : le contenu est dans le contexte du modele,
     // pas dans la consigne. On ne devine pas : le tour normal s'en charge.
-    const promptTxt = String(input.prompt || '');
-    if (op === 'create_file' && step.content == null &&
-        /(ce contenu|le contenu|contenu suivant|contenu ci|```)/i.test(promptTxt)) {
-      return { handled: false, why: 'contenu fourni par le modele (bloc de code ou "ce contenu")', modelCalls: 0 };
+    // E1-2 : un contenu ABSENT n'est jamais invente par le moteur. Le chemin
+    // rapide rendait "Quel contenu ?" et court-circuitait le tour : plus
+    // d'ecriture proposee, donc plus d'approbation P52 et un tour qui ne
+    // pouvait ni aboutir ni etre approuve. La consigne "cree X" sans contenu
+    // repart donc vers le modele, qui propose le contenu ; l'ecriture passe
+    // ensuite par l'approbation habituelle (diff), et le moteur reste seul
+    // juge de la verification sur disque.
+    if (op === 'create_file' && step.content == null) {
+      // E1-2 : avec un moteur interactif (modele dispo), la creation sans
+      // contenu repart vers le modele : il propose le contenu, l ecriture
+      // passe par l approbation P52, et la suppression/creation reste verifiee
+      // sur disque. Sans moteur (poste hors ligne, banc pur), le moteur
+      // repond la question deterministe : "Quel contenu ?".
+      if (input.engineApproval || input.hasModel) {
+        return { handled: false, why: 'contenu absent : le modele doit le proposer (approbation P52)', modelCalls: 0 };
+      }
+      return report('EN_ATTENTE', 'Quel contenu mettre dans "' + paths.normalizeTarget(step.target || '') + '" ? ' +
+        'Donnez-le texte (je n invente pas le contenu), ou utilisez un bloc de code.', { needsContent: true });
     }
     const rel0 = paths.normalizeTarget(step.target || '');
     if (!rel0) return report('EN_ATTENTE', 'Quel fichier creer ? Donnez un chemin dans le projet.', { needsTarget: true });
@@ -433,6 +517,11 @@ function executeApproved(hold, input) {
       return out;
     }
     PENDING.delete(sid);
+    if (hold.kind === 'gitignore') {
+      const out = doGitignoreFix({ root: hold.root || hold.abs, sessionId: sid, approve: true });
+      out.timing = t.finish();
+      return out;
+    }
     const r = ops.remove(hold.abs, hold.rel, { approve: true, confirmProtected: true,
       cls: hold.cls, home: hold.home || hold.abs, sessionId: sid, root: hold.root });
     rememberCkpt(sid, r.__dir, r.checkpoint);
@@ -459,6 +548,24 @@ function isLocalOnly(prompt) {
   const p = String(prompt || '');
   if (!p.trim()) return false;
   if (UNDO_RE.test(p)) return true;
+  // E1-3 : une question qui ne s adresse qu au LOGICIEL (analyse, doctor,
+  // environnement, journaux, licence, extensions, runtime, gestion centralisee,
+  // audit) ne doit pas attendre un runtime absent avant d etre servie. Sans
+  // cela, la recette releve jusqu a 180 s d attente pour des tours a 0 appel
+  // modele (defaut trouve par scripts/e1/e1-recette.js).
+  try {
+    const pr = require('./platform-route');
+    if (pr.parse(p)) return true;
+  } catch (_) { /* route indisponible : on ne decide rien */ }
+  try {
+    const reg = require('./../capabilityRegistry');
+    if (reg.matchTargetless(p)) return true;
+  } catch (_) { /* idem */ }
+  // E1-3 : un calcul deterministe ne depend pas du modele non plus.
+  try {
+    const calc = require('./../calc');
+    if (calc.isCalc(p)) return true;
+  } catch (_) { /* idem */ }
   try {
     const it = require('./intent').parse(p);
     if (it && (it.kind === 'file-op' || it.kind === 'composed')) return true;
@@ -467,4 +574,5 @@ function isLocalOnly(prompt) {
 }
 
 module.exports = {
+  isGitignoreFix,
   isLocalOnly, tryHandle, handleOne, executeApproved, PENDING, LAST_CKPT };

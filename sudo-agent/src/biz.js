@@ -319,6 +319,34 @@ function detectStacks(root) {
   return stacks;
 }
 
+/** E1-2 : PLAN seulement (aucune ecriture) : ce que mkignore AJOUTERAIT. */
+function mkignorePlan(root, stack) {
+  let stacks = [];
+  if (stack) {
+    if (!IGNORE_STACKS[stack]) return { ok: false, error: 'stack inconnue (' + Object.keys(IGNORE_STACKS).join('|') + ').' };
+    stacks = [stack];
+  } else {
+    stacks = detectStacks(root);
+  }
+  const wanted = IGNORE_BASE.concat(...stacks.map((s) => IGNORE_STACKS[s]));
+  const giPath = path.join(root, '.gitignore');
+  let existing = '';
+  let existed = false;
+  try {
+    const st = fs.statSync(giPath);
+    if (!st.isFile()) return { ok: false, error: '.gitignore n est pas un fichier.' };
+    existing = fs.readFileSync(giPath, 'utf8');
+    existed = true;
+  } catch (_) { existing = ''; existed = false; }
+  const have = new Set(existing.split('\n').map((l) => l.trim()));
+  const added = wanted.filter((w) => !have.has(w));
+  const marker = '# ajoute par Sudo Studio (' + (stacks.join('+') || 'base') + ')';
+  const after = added.length
+    ? (existing && !existing.endsWith('\n') ? existing + '\n' : existing) + marker + '\n' + added.join('\n') + '\n'
+    : existing;
+  return { ok: true, stacks, added, existed, path: '.gitignore', before: existing, after };
+}
+
 function mkignore(root, stack) {
   let stacks = [];
   if (stack) {
@@ -570,6 +598,7 @@ function sdkInstall(id, opts) {
 }
 
 module.exports = {
+  mkignorePlan,
   analyze, secaudit, mkignore, detectStacks, ci, ciPathFor, doctor, probe,
   sdkStatus, sdkInstall, sdkById, sdkSplitWin, SDKS, ADVISORY_DB,
   satisfiesRange, parseDeps, scanSecrets,

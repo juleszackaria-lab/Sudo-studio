@@ -539,16 +539,42 @@ t('E1', 'small profile: 13 terse tools for 1.5B', async () => {
     await ssePost(port, token, '/sessions/' + sid + '/messages', { prompt: 'hi' }, () => {});
     const tools = mock.chats[0].tools || [];
     const names = tools.map((x) => x.function.name);
-    // P54 ajoutait +skill pour tous les modeles. P72-C13 (regle utilisateur :
-    // "skill expose SEULEMENT s'il est actif") a change cette surface : sans
-    // skill actif, l'outil n'est plus envoye (il menait a not_found). Le
-    // controle positif (skill actif -> skill expose) est dans
-    // backend/tests/test-p72-surface.js.
-    assert(names.length === 12, 'twelve tools, got ' + names.length);
-    assert(names.indexOf('skill') === -1, 'skill NOT sent when no skill is active');
-    assert(names.indexOf('skill_load') === -1, 'skill_load NOT sent either');
+    // P54: +skill (load a skill body on demand: the context only carries the
+    // descriptions, so a small model must still be able to fetch the body).
+    // E1-2 : la regle P72-C13 est que `skill` n'est expose QUE s'il existe un
+    // skill actif. Sans skill installe (ce projet de test n'en a aucun), la
+    // surface est donc de 12 outils et `skill` est absent - c'est la regle du
+    // produit, pas une regression. Le cas "skill actif" est verifie juste
+    // apres (meme profil, un skill installe et active -> 13 avec skill).
+    assert(names.length === 12, 'twelve tools without an active skill, got ' + names.length + ' : ' + names.join(','));
+    assert(names.indexOf('skill') === -1, 'no skill tool when no skill is active');
+    assert(names.indexOf('mcp_call') === -1, 'no MCP tool when no MCP is configured');
     assert(names.indexOf('patch') === -1 && names.indexOf('glob') === -1, 'no patch/glob');
     assert(names.indexOf('todo') === -1 && names.indexOf('reply') !== -1 && names.indexOf('done') !== -1, 'P52: no todo, exits kept');
+    // E1-2 (controle POSITIF de la meme regle) : avec un skill installe ET
+    // actif, l'outil `skill` revient dans la surface du petit profil.
+    {
+      const skillsMod = require(path.join(AGENT_SRC, 'skills'));
+      const home2 = tmp('home-skill');
+      const srcDir = path.join(home2, 'src-skill');
+      fs.mkdirSync(srcDir, { recursive: true });
+      fs.writeFileSync(path.join(srcDir, 'SKILL.md'),
+        '---\nname: revue\nversion: 1.0.0\ndescription: Revue de code\n---\n# Revue\nCORPS-REVUE\n');
+      const home3 = home2;
+      const pv = await skillsMod.previewImport(home3, srcDir);
+      skillsMod.activateStaged(home3, null, pv.stagingId, 'global');
+      const mock2 = await mockProvider({ responses: [{ content: 'done' }] });
+      const a2 = spawnAgent({ home: home3, provider: { type: 'local', baseUrl: mock2.url, model: 'qwen-1.5b' } });
+      const hs2 = await waitHandshake(a2.child);
+      const b2 = { a: a2, port: hs2.port, token: a2.token };
+      try {
+        const sid2 = await newSession(b2.port, b2.token, proj);
+        await ssePost(b2.port, b2.token, '/sessions/' + sid2 + '/messages', { prompt: 'hi' }, () => {});
+        const n2 = (mock2.chats[0].tools || []).map((x) => x.function.name);
+        assert(n2.length === 13, 'thirteen tools with one active skill, got ' + n2.length + ' : ' + n2.join(','));
+        assert(n2.indexOf('skill') !== -1, 'skill exposed when a skill is active');
+      } finally { killChild(b2.child); await mock2.close(); }
+    }
     assert(names.indexOf('append') !== -1 && names.indexOf('mkdir') !== -1, 'P52: append+mkdir');
     for (const x of tools) assert(x.function.description.length < 60, 'terse: ' + x.function.name);
     await pollFile(path.join(a.logsDir, 'agent.log'), /profile=small/, 3000);
