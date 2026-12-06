@@ -75,6 +75,27 @@ ok - registre : "que sais-tu faire ?" cite le skill actif
 ok - registre : les outils MCP apparaissent apres branchement
 ```
 
+### 4.1 bis Le panneau lit ces deux routes (serveur reel, requete HTTP)
+
+```
+$ curl -H "Authorization: Bearer ..." http://127.0.0.1:7413/extensions/summary
+{"mcp":1,"mcpEnabled":1,"skills":1,"skillsActive":1,"commands":0,"agents":0,
+ "label":"1 MCP, 1 skill actif","raison":"", ...}
+
+$ curl -H "Authorization: Bearer ..." http://127.0.0.1:7413/extensions/registry
+{"mcp":[{"kind":"mcp","name":"documents","description":"Recherche dans les documents
+du projet (exemple E3-2)","enabled":true,"transport":"stdio", ...}],
+ "skills":[{"kind":"skill","name":"revue-cahier","scope":"global",
+ "description":"Relit un cahier des charges et rend la liste des exigences ..."}]}
+```
+
+Et la meme route quand il n'y a rien (l'interface a de quoi dire POURQUOI) :
+
+```
+{"mcp":0,"mcpEnabled":0,"skills":0,"skillsActive":0,"label":"0 MCP, 0 skill actif",
+ "raison":"aucune extension configuree pour ce projet"}
+```
+
 ### 4.2 Skill a la demande (nom + une ligne, corps borne)
 
 ```
@@ -247,6 +268,24 @@ et ne prend jamais le tour d'un modele a outils natifs.)
 jeton attendu en succes). Le script sort en code 0 seulement si le resultat
 observe est celui attendu.
 
-## 9. Commit
+## 9. Commit sur `main`, CI et paquet
 
-Voir la ligne de suivi en fin de session (hash, suites, paquet).
+| Element | Valeur |
+|---|---|
+| Commit `main` | **`9895cf6`** (`587d38e..9895cf6`) |
+| `00 - Test suite` | **succes** `47691590524` (et `47691589078`) |
+| `01 - Build Backend EXE` | **succes** `47691592419` |
+| `02 - Build Runtime` | **succes** `47691594249` |
+| Pins packager | `SUDO_STUDIO_REF=9895cf6`, backend `47691592419`, runtime `47691594249` (commit packager `a11f5dc`) |
+| Paquet | run **`47692827655` : succes complet**, tous les jobs verts |
+| Installateur | `SudoStudio-Installer.zip` - 380 979 095 o, artefact `16005994447`, SHA256 `0e3c738b8bc77ff1aa8a55f14a0d749fbfbef147e5d418ff957b119e85839cc7` |
+| Portable | `SudoStudio-Portable.zip` - 440 341 240 o, artefact `16006905785`, SHA256 `dc20621585dc8d6a02ba82222bd67a198e9329ec7e052a9c62cc8bc2b0e05728` |
+| Fumees du paquet | installation Windows + agent e2e **succes**, captures **succes**, **panneaux 16/16 sur les deux chemins** |
+| CI ajoutee | aucune : `test-e3-2.js` s'execute dans la suite existante, 7 s en local |
+
+**Incident E3-1 clos (a moitie)** : le job P35 etait rouge sur le paquet
+precedent (`start.bat PHASE 5`, aucune fenetre apres lancement cache). Il est
+**vert sur ce paquet**, sans changement de code de notre cote sur `start.bat`
+ni sur l'editeur. Conclusion honnete : echec intermittent du lancement cache
+dans le runner, non explique, non reproduit ici. A surveiller sur le prochain
+paquet ; si cela revient, la trace a garder est `panel-render` + `startup.log`.
