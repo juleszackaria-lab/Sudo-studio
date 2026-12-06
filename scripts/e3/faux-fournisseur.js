@@ -33,7 +33,11 @@ function contenu(chemin) {
   if (/\.json$/.test(chemin)) return '{\n  "nom": "demo",\n  "version": "1.0.0"\n}\n';
   if (/\.css$/.test(chemin)) return ':root { --accent: #1f6feb; }\n';
   if (/\.md$/.test(chemin)) return '# Projet\n\nDocumentation minimale.\n';
-  if (/\.jsx?$/.test(chemin)) return 'export default function Vue() {\n  return (\n    <main>\n      <h1>Stock</h1>\n    </main>\n  );\n}\n';
+  // .jsx = composant (JSX) ; .js = module CommonJS. Un `export` dans un .js
+  // casse `node --check` sur Node 18 (la verification du produit le refuse a
+  // juste titre) : le faux fournisseur doit produire du code valide.
+  if (/\.jsx$/.test(chemin)) return 'export default function Vue() {\n  return (\n    <main>\n      <h1>Stock</h1>\n    </main>\n  );\n}\n';
+  if (/\.js$/.test(chemin)) return 'const donnees = [];\n\nfunction lireTout() {\n  return donnees.slice();\n}\n\nmodule.exports = { lireTout };\n';
   if (/\.py$/.test(chemin)) return 'def lire():\n    return []\n';
   if (/\.dart$/.test(chemin)) return 'void main() {}\n';
   return 'const donnees = [];\n\nfunction lireTout() {\n  return donnees.slice();\n}\n\nmodule.exports = { lireTout };\n';
