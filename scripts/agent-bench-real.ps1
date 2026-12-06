@@ -99,7 +99,7 @@ for ($i = 0; $i -lt 180; $i++) {
 }
 if (-not $pret) {
   Write-Host '[NON MESURE] le fournisseur ne repond pas : aucun chiffre ne sera invente.' -ForegroundColor Red
-  if ($processusRuntime) { try { Stop-Process -Id $processusRuntime.Id -Force } catch (_) {} }
+  if ($processusRuntime) { try { Stop-Process -Id $processusRuntime.Id -Force } catch { } }
   exit 2
 }
 
@@ -143,7 +143,7 @@ while (-not $p.HasExited) {
       $procs = Get-Process -Name 'llama-server' -ErrorAction SilentlyContinue
       foreach ($q in $procs) { $mo = [math]::Round($q.WorkingSet64 / 1MB); if ($mo -gt $picRamMo) { $picRamMo = $mo } }
     }
-  } catch (_) {}
+  } catch { }
 }
 $stdout = $p.StandardOutput.ReadToEnd()
 $stderr = $p.StandardError.ReadToEnd()
@@ -164,7 +164,7 @@ if ($picRamMo -gt 0) {
   Write-Host '[ATTENTION] RAM du runtime non echantillonnee (fournisseur distant ?).' -ForegroundColor Yellow
 }
 
-if ($processusRuntime) { try { Stop-Process -Id $processusRuntime.Id -Force } catch (_) {} }
+if ($processusRuntime) { try { Stop-Process -Id $processusRuntime.Id -Force } catch { } }
 
 Write-Host ''
 Write-Host ("Banc termine. JSON : " + $Sortie) -ForegroundColor Green
