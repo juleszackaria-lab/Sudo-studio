@@ -72,7 +72,12 @@ function fournisseur(opts) {
     const chemin = m ? m[1] : 'inconnu' + i;
     appels.push({ n: i, chemin: chemin, texte: q, octets: Buffer.byteLength(q, 'utf8') });
     if (o.delaiMs) await new Promise((r) => setTimeout(r, o.delaiMs));
-    return { text: 'BLOC FICHIER: ' + chemin + '\n```\n// ' + chemin + '\nexport const x = 1;\n```\nFIN BLOC' };
+    // Contenu CJS volontairement : il doit passer le controle de syntaxe aussi
+    // bien sur Node 18 (CI) que sur Node 20, et pour un .js comme pour les
+    // autres extensions du chantier.
+    const contenu = /\.(json)$/.test(chemin) ? '{ "ok": true }\n'
+      : (/\.(md)$/.test(chemin) ? '# ' + chemin + '\n' : '// ' + chemin + '\nmodule.exports = { ok: true };\n');
+    return { text: 'BLOC FICHIER: ' + chemin + '\n```\n' + contenu + '```\nFIN BLOC' };
   };
   return { chat: chat, appels: appels };
 }

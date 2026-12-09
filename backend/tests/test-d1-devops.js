@@ -137,9 +137,18 @@ function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
     eq(c.present, true, 'compose present');
   });
   await checkAsync('A3 outil absent : honnete, pas d exception', async () => {
-    const h = await pcTools.detect('helm', { fresh: true });
-    eq(h.present, false, 'helm absent');
+    // Temoin : un nom d outil qui n existe sur AUCUNE machine (le runner CI a
+    // un vrai helm installe, ce qui rendait ce controle faux negatif).
+    const h = await pcTools.detect('sudo-outil-absent-e4b', { fresh: true });
+    eq(h.present, false, 'temoin absent');
     eq(typeof h.reason, 'string', 'raison fournie');
+    // helm : present ou absent selon la machine, mais jamais d exception et
+    // jamais une version inventee quand il est absent.
+    const helm = await pcTools.detect('helm', { fresh: true });
+    eq(typeof helm.present, 'boolean', 'helm tranche');
+    if (helm.present === false) eq(typeof helm.reason, 'string', 'raison fournie quand absent');
+    else eq(helm.version === undefined || typeof helm.version === 'string', true,
+      'version lue ou absente, jamais inventee');
   });
 
   // ---------------------------------------------------------------- B runner
@@ -343,7 +352,10 @@ function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
   });
   await checkAsync('E3 Dockerfile : mesure honnete quand Docker est absent', async () => {
     const ancien = process.env.PATH;
-    process.env.PATH = process.env.PATH.split(path.delimiter).filter((p) => p !== BIN).join(path.delimiter);
+    // PATH reduit a un dossier VIDE : plus aucun docker (le runner CI en a un
+    // vrai, retirer seulement le dossier de faux binaires ne suffisait pas).
+    const vide = fs.mkdtempSync(path.join(os.tmpdir(), 'd1-sans-docker-'));
+    process.env.PATH = vide;
     pcTools.clearCache();
     const m = await dockerfile.measure({ cwd: PROJ, tag: 'mesure:1' });
     process.env.PATH = ancien;

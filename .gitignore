@@ -73,8 +73,16 @@ sweep*.log
 *.license
 license-keys/
 
-# E2-1 : profils de modele en DONNEES (le reste de data/ reste ignore)
+# E2-1 : profils de modele en DONNEES (le reste de data/ reste ignore).
+# E4-5 : quotas de session en DONNEES. Sans ces deux fichiers, la CI casse
+# (defaut vu au run 48428310316) : on re-inclut le DOSSIER puis on n autorise
+# que ces deux fichiers.
+!sudo-agent/data/
+sudo-agent/data/*
 !sudo-agent/data/model-profiles.json
+!sudo-agent/data/quotas.json
 
-# E2-3 : sorties du banc (jamais versionnees)
-bench-results/
+# E2-3 : sorties du banc (jamais versionnees, SAUF le rapport de reference que
+# E4-2 exige versionne pour regenerer docs/AGENT-BENCH.md a l identique)
+bench-results/*
+!bench-results/agent-bench-report.json

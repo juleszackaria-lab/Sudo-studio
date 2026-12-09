@@ -1,0 +1,8 @@
+{
+  "_note": "E4-5 : quotas de session lus par sudo-agent/src/quotas.js. Modifiables par l'administrateur ; SUDO_AGENT_QUOTAS_FILE permet de pointer un autre fichier. Une valeur absente ou invalide retombe sur le defaut et l'ecart est annonce.",
+  "version": 1,
+  "duree_max_commande_ms": 120000,
+  "duree_max_session_ms": 1800000,
+  "octets_ecrits_session": 67108864,
+  "processus_enfants": 6
+}

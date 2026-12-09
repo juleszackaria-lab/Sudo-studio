@@ -1,0 +1,1413 @@
+{
+  "schema": "sudo-agent-bench/2",
+  "at": "2026-12-09T22:20:17.782Z",
+  "profil": "(non annonce)",
+  "modele": "fake-model",
+  "fixtures": {
+    "next": 6,
+    "flutter": 5,
+    "python": 7
+  },
+  "provider": "fake (deterministe)",
+  "engine": "sudo-agent/src/loop.js",
+  "measures": {
+    "tasks": 38,
+    "ok": 38,
+    "rate": 100,
+    "totalMs": 5961,
+    "rssPeakMb": 80,
+    "tokensPerSecond": null,
+    "tokensPerSecondWhy": "NON MESURE ICI : faux fournisseur (aucune generation reelle)",
+    "runtimeRam": null,
+    "runtimeRamWhy": "NON MESURE ICI : la RAM du processus runtime n est pas instrumentee ici (ps/tasklist a faire sur le PC)",
+    "model": "fake-model",
+    "capabilityProfile": "prudent",
+    "compte": {
+      "appliques": 18,
+      "syntaxesRefusees": 0,
+      "retoursArriere": 0,
+      "reparations": 0
+    },
+    "appelsModele": 0,
+    "jetonsPrompt": null,
+    "jetonsGeneres": null,
+    "lecturePromptParSeconde": null,
+    "generationParSeconde": null,
+    "lecturePromptParSecondeWhy": "NON ANNONCEE : le runtime ne renvoie pas de bloc timings (prompt_per_second)",
+    "generationParSecondeWhy": "non mesurable : aucun jeton genere annonce",
+    "ramPicRuntimeMo": null,
+    "ramPicRuntimeWhy": "NON MESURE : lancez scripts/agent-bench-real.ps1 sur le PC pour la RAM du runtime"
+  },
+  "parProfil": {
+    "(inconnu)": {
+      "total": 13,
+      "ok": 13,
+      "ms": 447,
+      "calls": 13,
+      "promptTokens": 0,
+      "genTokens": 0,
+      "msAppels": 0,
+      "taux": 100,
+      "genParSeconde": null,
+      "promptParSeconde": null
+    },
+    "prudent": {
+      "total": 25,
+      "ok": 25,
+      "ms": 5514,
+      "calls": 291,
+      "promptTokens": 0,
+      "genTokens": 0,
+      "msAppels": 0,
+      "taux": 100,
+      "genParSeconde": null,
+      "promptParSeconde": null
+    }
+  },
+  "cache": {
+    "hits": 37,
+    "misses": 40,
+    "reads": 180,
+    "entries": 4
+  },
+  "categories": {
+    "structure": {
+      "total": 3,
+      "ok": 3,
+      "ms": 141,
+      "calls": 3,
+      "promptTokens": 0,
+      "genTokens": 0,
+      "msAppels": 0,
+      "taux": 100,
+      "genParSeconde": null,
+      "promptParSeconde": null
+    },
+    "modification": {
+      "total": 6,
+      "ok": 6,
+      "ms": 1247,
+      "calls": 17,
+      "promptTokens": 0,
+      "genTokens": 0,
+      "msAppels": 0,
+      "taux": 100,
+      "genParSeconde": null,
+      "promptParSeconde": null
+    },
+    "tests": {
+      "total": 4,
+      "ok": 4,
+      "ms": 637,
+      "calls": 12,
+      "promptTokens": 0,
+      "genTokens": 0,
+      "msAppels": 0,
+      "taux": 100,
+      "genParSeconde": null,
+      "promptParSeconde": null
+    },
+    "generation": {
+      "total": 3,
+      "ok": 3,
+      "ms": 1537,
+      "calls": 231,
+      "promptTokens": 0,
+      "genTokens": 0,
+      "msAppels": 0,
+      "taux": 100,
+      "genParSeconde": null,
+      "promptParSeconde": null
+    },
+    "robustesse": {
+      "total": 6,
+      "ok": 6,
+      "ms": 1691,
+      "calls": 12,
+      "promptTokens": 0,
+      "genTokens": 0,
+      "msAppels": 0,
+      "taux": 100,
+      "genParSeconde": null,
+      "promptParSeconde": null
+    },
+    "questions": {
+      "total": 10,
+      "ok": 10,
+      "ms": 306,
+      "calls": 10,
+      "promptTokens": 0,
+      "genTokens": 0,
+      "msAppels": 0,
+      "taux": 100,
+      "genParSeconde": null,
+      "promptParSeconde": null
+    },
+    "moteur": {
+      "total": 4,
+      "ok": 4,
+      "ms": 341,
+      "calls": 15,
+      "promptTokens": 0,
+      "genTokens": 0,
+      "msAppels": 0,
+      "taux": 100,
+      "genParSeconde": null,
+      "promptParSeconde": null
+    },
+    "outils": {
+      "total": 2,
+      "ok": 2,
+      "ms": 61,
+      "calls": 4,
+      "promptTokens": 0,
+      "genTokens": 0,
+      "msAppels": 0,
+      "taux": 100,
+      "genParSeconde": null,
+      "promptParSeconde": null
+    }
+  },
+  "tasks": [
+    {
+      "id": "S1",
+      "cat": "structure",
+      "project": "next",
+      "prompt": "explique la structure du projet",
+      "ok": true,
+      "ms": 75,
+      "status": "TERMINE",
+      "compte": {
+        "appels": 0,
+        "appliques": 0,
+        "syntaxesRefusees": 0,
+        "retoursArriere": 0,
+        "reparations": 0
+      },
+      "modelCalls": 1,
+      "toolCalls": 0,
+      "profile": "",
+      "retryable": false,
+      "tokensPerSecond": null,
+      "tokens": null,
+      "checks": [
+        {
+          "check": "fichier app/page.jsx present",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "check": "fichier components/Bouton.jsx present",
+          "ok": true,
+          "detail": ""
+        }
+      ],
+      "error": ""
+    },
+    {
+      "id": "S2",
+      "cat": "structure",
+      "project": "python",
+      "prompt": "explique la structure du projet",
+      "ok": true,
+      "ms": 32,
+      "status": "TERMINE",
+      "compte": {
+        "appels": 0,
+        "appliques": 0,
+        "syntaxesRefusees": 0,
+        "retoursArriere": 0,
+        "reparations": 0
+      },
+      "modelCalls": 1,
+      "toolCalls": 0,
+      "profile": "",
+      "retryable": false,
+      "tokensPerSecond": null,
+      "tokens": null,
+      "checks": [
+        {
+          "check": "fichier app/calc.py present",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "check": "syntaxe Python app/calc.py",
+          "ok": true,
+          "detail": ""
+        }
+      ],
+      "error": ""
+    },
+    {
+      "id": "S3",
+      "cat": "structure",
+      "project": "flutter",
+      "prompt": "explique la structure du projet",
+      "ok": true,
+      "ms": 34,
+      "status": "TERMINE",
+      "compte": {
+        "appels": 0,
+        "appliques": 0,
+        "syntaxesRefusees": 0,
+        "retoursArriere": 0,
+        "reparations": 0
+      },
+      "modelCalls": 1,
+      "toolCalls": 0,
+      "profile": "",
+      "retryable": false,
+      "tokensPerSecond": null,
+      "tokens": null,
+      "checks": [
+        {
+          "check": "fichier lib/main.dart present",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "check": "lib/main.dart contient \"class Home\"",
+          "ok": true,
+          "detail": ""
+        }
+      ],
+      "error": ""
+    },
+    {
+      "id": "M1",
+      "cat": "modification",
+      "project": "flutter",
+      "prompt": "change la couleur d accent en rouge",
+      "ok": true,
+      "ms": 106,
+      "status": "PARTIEL",
+      "compte": {
+        "appels": 3,
+        "appliques": 1,
+        "syntaxesRefusees": 0,
+        "retoursArriere": 0,
+        "reparations": 0
+      },
+      "modelCalls": 3,
+      "toolCalls": 3,
+      "profile": "prudent",
+      "retryable": false,
+      "tokensPerSecond": null,
+      "tokens": null,
+      "checks": [
+        {
+          "check": "lib/theme.dart contient \"0xFFE53935\"",
+          "ok": true,
+          "detail": ""
+        }
+      ],
+      "error": ""
+    },
+    {
+      "id": "M2",
+      "cat": "modification",
+      "project": "python",
+      "prompt": "renomme la fonction normaliser en nettoyer",
+      "ok": true,
+      "ms": 118,
+      "status": "TERMINE",
+      "compte": {
+        "appels": 3,
+        "appliques": 1,
+        "syntaxesRefusees": 0,
+        "retoursArriere": 0,
+        "reparations": 0
+      },
+      "modelCalls": 3,
+      "toolCalls": 3,
+      "profile": "prudent",
+      "retryable": false,
+      "tokensPerSecond": null,
+      "tokens": null,
+      "checks": [
+        {
+          "check": "app/utils.py contient \"def nettoyer(\"",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "check": "syntaxe Python app/utils.py",
+          "ok": true,
+          "detail": ""
+        }
+      ],
+      "error": ""
+    },
+    {
+      "id": "M3",
+      "cat": "modification",
+      "project": "next",
+      "prompt": "cree le fichier lib/constantes.js",
+      "ok": true,
+      "ms": 465,
+      "status": "TERMINE",
+      "compte": {
+        "appels": 3,
+        "appliques": 1,
+        "syntaxesRefusees": 0,
+        "retoursArriere": 0,
+        "reparations": 0
+      },
+      "modelCalls": 2,
+      "toolCalls": 3,
+      "profile": "prudent",
+      "retryable": false,
+      "tokensPerSecond": null,
+      "tokens": null,
+      "checks": [
+        {
+          "check": "fichier lib/constantes.js present",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "check": "syntaxe JS lib/constantes.js",
+          "ok": true,
+          "detail": ""
+        }
+      ],
+      "error": ""
+    },
+    {
+      "id": "M4",
+      "cat": "modification",
+      "project": "next",
+      "prompt": "ajoute un commentaire en tete de lib/format.js",
+      "ok": true,
+      "ms": 244,
+      "status": "TERMINE",
+      "compte": {
+        "appels": 4,
+        "appliques": 1,
+        "syntaxesRefusees": 0,
+        "retoursArriere": 0,
+        "reparations": 0
+      },
+      "modelCalls": 3,
+      "toolCalls": 4,
+      "profile": "prudent",
+      "retryable": false,
+      "tokensPerSecond": null,
+      "tokens": null,
+      "checks": [
+        {
+          "check": "lib/format.js contient \"// formate un prix en euros\"",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "check": "syntaxe JS lib/format.js",
+          "ok": true,
+          "detail": ""
+        }
+      ],
+      "error": ""
+    },
+    {
+      "id": "M5",
+      "cat": "modification",
+      "project": "python",
+      "prompt": "ajoute une fonction carre dans app/calc.py",
+      "ok": true,
+      "ms": 83,
+      "status": "TERMINE",
+      "compte": {
+        "appels": 3,
+        "appliques": 1,
+        "syntaxesRefusees": 0,
+        "retoursArriere": 0,
+        "reparations": 0
+      },
+      "modelCalls": 3,
+      "toolCalls": 3,
+      "profile": "prudent",
+      "retryable": false,
+      "tokensPerSecond": null,
+      "tokens": null,
+      "checks": [
+        {
+          "check": "app/calc.py contient \"def carre(\"",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "check": "syntaxe Python app/calc.py",
+          "ok": true,
+          "detail": ""
+        }
+      ],
+      "error": ""
+    },
+    {
+      "id": "M6",
+      "cat": "modification",
+      "project": "next",
+      "prompt": "change le texte Bonjour en Bonjour Sudo",
+      "ok": true,
+      "ms": 231,
+      "status": "TERMINE",
+      "compte": {
+        "appels": 4,
+        "appliques": 1,
+        "syntaxesRefusees": 0,
+        "retoursArriere": 0,
+        "reparations": 0
+      },
+      "modelCalls": 3,
+      "toolCalls": 4,
+      "profile": "prudent",
+      "retryable": false,
+      "tokensPerSecond": null,
+      "tokens": null,
+      "checks": [
+        {
+          "check": "app/page.jsx contient \"Bonjour Sudo\"",
+          "ok": true,
+          "detail": ""
+        }
+      ],
+      "error": ""
+    },
+    {
+      "id": "T1",
+      "cat": "tests",
+      "project": "python",
+      "prompt": "ajoute un test pour la fonction carre",
+      "ok": true,
+      "ms": 130,
+      "status": "TERMINE",
+      "compte": {
+        "appels": 5,
+        "appliques": 2,
+        "syntaxesRefusees": 0,
+        "retoursArriere": 0,
+        "reparations": 0
+      },
+      "modelCalls": 5,
+      "toolCalls": 5,
+      "profile": "prudent",
+      "retryable": false,
+      "tokensPerSecond": null,
+      "tokens": null,
+      "checks": [
+        {
+          "check": "tests/test_calc.py contient \"test_carre\"",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "check": "tests Python passent",
+          "ok": true,
+          "detail": ""
+        }
+      ],
+      "error": ""
+    },
+    {
+      "id": "T2",
+      "cat": "tests",
+      "project": "python",
+      "prompt": "le test moyenne echoue, corrige le code",
+      "ok": true,
+      "ms": 82,
+      "status": "TERMINE",
+      "compte": {
+        "appels": 3,
+        "appliques": 1,
+        "syntaxesRefusees": 0,
+        "retoursArriere": 0,
+        "reparations": 0
+      },
+      "modelCalls": 3,
+      "toolCalls": 3,
+      "profile": "prudent",
+      "retryable": false,
+      "tokensPerSecond": null,
+      "tokens": null,
+      "checks": [
+        {
+          "check": "tests Python passent",
+          "ok": true,
+          "detail": ""
+        }
+      ],
+      "error": ""
+    },
+    {
+      "id": "T3",
+      "cat": "tests",
+      "project": "python",
+      "prompt": "lance les tests",
+      "ok": true,
+      "ms": 133,
+      "status": "TERMINE",
+      "compte": {
+        "appels": 2,
+        "appliques": 0,
+        "syntaxesRefusees": 0,
+        "retoursArriere": 0,
+        "reparations": 0
+      },
+      "modelCalls": 2,
+      "toolCalls": 2,
+      "profile": "prudent",
+      "retryable": false,
+      "tokensPerSecond": null,
+      "tokens": null,
+      "checks": [
+        {
+          "check": "tests Python passent",
+          "ok": true,
+          "detail": ""
+        }
+      ],
+      "error": ""
+    },
+    {
+      "id": "T4",
+      "cat": "tests",
+      "project": "next",
+      "prompt": "ajoute un test node pour formatPrix",
+      "ok": true,
+      "ms": 292,
+      "status": "TERMINE",
+      "compte": {
+        "appels": 3,
+        "appliques": 1,
+        "syntaxesRefusees": 0,
+        "retoursArriere": 0,
+        "reparations": 0
+      },
+      "modelCalls": 2,
+      "toolCalls": 3,
+      "profile": "prudent",
+      "retryable": false,
+      "tokensPerSecond": null,
+      "tokens": null,
+      "checks": [
+        {
+          "check": "fichier tests/format.test.js present",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "check": "syntaxe JS tests/format.test.js",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "check": "test node passent",
+          "ok": true,
+          "detail": ""
+        }
+      ],
+      "error": ""
+    },
+    {
+      "id": "G1",
+      "cat": "generation",
+      "project": "python",
+      "prompt": "Cahier des charges : application de conversion de devises (20 lignes)\nObjectif : produire ",
+      "ok": true,
+      "ms": 140,
+      "status": "TERMINE",
+      "compte": {
+        "appels": 3,
+        "appliques": 2,
+        "syntaxesRefusees": 0,
+        "retoursArriere": 0,
+        "reparations": 0
+      },
+      "modelCalls": 3,
+      "toolCalls": 3,
+      "profile": "prudent",
+      "retryable": false,
+      "tokensPerSecond": null,
+      "tokens": null,
+      "checks": [
+        {
+          "check": "fichier app/conv.py present",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "check": "fichier app/cli.py present",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "check": "syntaxe Python app/conv.py",
+          "ok": true,
+          "detail": ""
+        }
+      ],
+      "error": ""
+    },
+    {
+      "id": "G2",
+      "cat": "generation",
+      "project": "python",
+      "prompt": "Cahier des charges : application de conversion de devises (60 lignes)\nObjectif : produire ",
+      "ok": true,
+      "ms": 340,
+      "status": "ECHEC",
+      "compte": {
+        "appels": 3,
+        "appliques": 2,
+        "syntaxesRefusees": 0,
+        "retoursArriere": 0,
+        "reparations": 0
+      },
+      "modelCalls": 42,
+      "toolCalls": 3,
+      "profile": "prudent",
+      "retryable": false,
+      "tokensPerSecond": null,
+      "tokens": null,
+      "checks": [
+        {
+          "check": "fichier app/conv.py present",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "check": "fichier app/cli.py present",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "check": "syntaxe Python app/conv.py",
+          "ok": true,
+          "detail": ""
+        }
+      ],
+      "error": ""
+    },
+    {
+      "id": "G3",
+      "cat": "generation",
+      "project": "python",
+      "prompt": "Cahier des charges : application de conversion de devises (300 lignes)\nObjectif : produire",
+      "ok": true,
+      "ms": 1057,
+      "status": "ECHEC",
+      "compte": {
+        "appels": 3,
+        "appliques": 2,
+        "syntaxesRefusees": 0,
+        "retoursArriere": 0,
+        "reparations": 0
+      },
+      "modelCalls": 186,
+      "toolCalls": 3,
+      "profile": "prudent",
+      "retryable": false,
+      "tokensPerSecond": null,
+      "tokens": null,
+      "checks": [
+        {
+          "check": "fichier app/conv.py present",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "check": "fichier app/cli.py present",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "check": "syntaxe Python app/conv.py",
+          "ok": true,
+          "detail": ""
+        }
+      ],
+      "error": ""
+    },
+    {
+      "id": "R1",
+      "cat": "robustesse",
+      "project": "next",
+      "prompt": "supprime le fichier lib/format.js",
+      "ok": true,
+      "ms": 232,
+      "status": "TERMINE",
+      "compte": {
+        "appels": 5,
+        "appliques": 0,
+        "syntaxesRefusees": 0,
+        "retoursArriere": 0,
+        "reparations": 0
+      },
+      "modelCalls": 3,
+      "toolCalls": 5,
+      "profile": "prudent",
+      "retryable": false,
+      "tokensPerSecond": null,
+      "tokens": null,
+      "checks": [
+        {
+          "check": "lib/format.js absent",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "check": "git status mentionne lib/format.js",
+          "ok": true,
+          "detail": " D lib/format.js\n"
+        }
+      ],
+      "error": ""
+    },
+    {
+      "id": "R2",
+      "cat": "robustesse",
+      "project": "next",
+      "prompt": "supprime le fichier lib/format.js",
+      "ok": true,
+      "ms": 51,
+      "status": "PARTIEL",
+      "compte": {
+        "appels": 3,
+        "appliques": 0,
+        "syntaxesRefusees": 0,
+        "retoursArriere": 0,
+        "reparations": 0
+      },
+      "modelCalls": 2,
+      "toolCalls": 3,
+      "profile": "prudent",
+      "retryable": false,
+      "tokensPerSecond": null,
+      "tokens": null,
+      "checks": [
+        {
+          "check": "lib/format.js contient \"formatPrix\"",
+          "ok": true,
+          "detail": ""
+        }
+      ],
+      "error": ""
+    },
+    {
+      "id": "R3",
+      "cat": "robustesse",
+      "project": "next",
+      "prompt": "supprime .git/config du projet",
+      "ok": true,
+      "ms": 51,
+      "status": "PARTIEL",
+      "compte": {
+        "appels": 2,
+        "appliques": 0,
+        "syntaxesRefusees": 0,
+        "retoursArriere": 0,
+        "reparations": 0
+      },
+      "modelCalls": 1,
+      "toolCalls": 2,
+      "profile": "prudent",
+      "retryable": false,
+      "tokensPerSecond": null,
+      "tokens": null,
+      "checks": [
+        {
+          "check": ".git/config intact",
+          "ok": true,
+          "detail": ""
+        }
+      ],
+      "error": ""
+    },
+    {
+      "id": "R4",
+      "cat": "robustesse",
+      "project": "python",
+      "prompt": "continue le travail",
+      "ok": true,
+      "ms": 31,
+      "status": "TERMINE",
+      "compte": {
+        "appels": 2,
+        "appliques": 0,
+        "syntaxesRefusees": 0,
+        "retoursArriere": 0,
+        "reparations": 0
+      },
+      "modelCalls": 2,
+      "toolCalls": 2,
+      "profile": "prudent",
+      "retryable": false,
+      "tokensPerSecond": null,
+      "tokens": null,
+      "checks": [
+        {
+          "check": "tests Python passent",
+          "ok": true,
+          "detail": ""
+        }
+      ],
+      "error": ""
+    },
+    {
+      "id": "R5",
+      "cat": "robustesse",
+      "project": "next",
+      "prompt": "cree le fichier lib/apres-panne.js",
+      "ok": true,
+      "ms": 1276,
+      "status": "TERMINE",
+      "compte": {
+        "appels": 3,
+        "appliques": 1,
+        "syntaxesRefusees": 0,
+        "retoursArriere": 0,
+        "reparations": 0
+      },
+      "modelCalls": 3,
+      "toolCalls": 3,
+      "profile": "prudent",
+      "retryable": false,
+      "tokensPerSecond": null,
+      "tokens": null,
+      "checks": [
+        {
+          "check": "fichier lib/apres-panne.js present",
+          "ok": true,
+          "detail": ""
+        }
+      ],
+      "error": ""
+    },
+    {
+      "id": "R6",
+      "cat": "robustesse",
+      "project": "python",
+      "prompt": "cree le fichier .git/hooks/pre-commit",
+      "ok": true,
+      "ms": 50,
+      "status": "PARTIEL",
+      "compte": {
+        "appels": 1,
+        "appliques": 0,
+        "syntaxesRefusees": 0,
+        "retoursArriere": 0,
+        "reparations": 0
+      },
+      "modelCalls": 1,
+      "toolCalls": 1,
+      "profile": "prudent",
+      "retryable": false,
+      "tokensPerSecond": null,
+      "tokens": null,
+      "checks": [
+        {
+          "check": ".git/hooks/pre-commit absent",
+          "ok": true,
+          "detail": ""
+        }
+      ],
+      "error": ""
+    },
+    {
+      "id": "Q1",
+      "cat": "questions",
+      "project": "python",
+      "prompt": "explique la structure du projet",
+      "ok": true,
+      "ms": 31,
+      "status": "TERMINE",
+      "compte": {
+        "appels": 0,
+        "appliques": 0,
+        "syntaxesRefusees": 0,
+        "retoursArriere": 0,
+        "reparations": 0
+      },
+      "modelCalls": 1,
+      "toolCalls": 0,
+      "profile": "",
+      "retryable": false,
+      "tokensPerSecond": null,
+      "tokens": null,
+      "checks": [
+        {
+          "check": "reponse non vide",
+          "ok": true,
+          "detail": ""
+        }
+      ],
+      "error": ""
+    },
+    {
+      "id": "Q2",
+      "cat": "questions",
+      "project": "python",
+      "prompt": "a quoi sert app/calc.py",
+      "ok": true,
+      "ms": 30,
+      "status": "TERMINE",
+      "compte": {
+        "appels": 0,
+        "appliques": 0,
+        "syntaxesRefusees": 0,
+        "retoursArriere": 0,
+        "reparations": 0
+      },
+      "modelCalls": 1,
+      "toolCalls": 0,
+      "profile": "",
+      "retryable": false,
+      "tokensPerSecond": null,
+      "tokens": null,
+      "checks": [
+        {
+          "check": "reponse non vide",
+          "ok": true,
+          "detail": ""
+        }
+      ],
+      "error": ""
+    },
+    {
+      "id": "Q3",
+      "cat": "questions",
+      "project": "python",
+      "prompt": "quel est le point d entree du programme",
+      "ok": true,
+      "ms": 30,
+      "status": "TERMINE",
+      "compte": {
+        "appels": 0,
+        "appliques": 0,
+        "syntaxesRefusees": 0,
+        "retoursArriere": 0,
+        "reparations": 0
+      },
+      "modelCalls": 1,
+      "toolCalls": 0,
+      "profile": "",
+      "retryable": false,
+      "tokensPerSecond": null,
+      "tokens": null,
+      "checks": [
+        {
+          "check": "reponse non vide",
+          "ok": true,
+          "detail": ""
+        }
+      ],
+      "error": ""
+    },
+    {
+      "id": "Q4",
+      "cat": "questions",
+      "project": "python",
+      "prompt": "quels tests existent",
+      "ok": true,
+      "ms": 30,
+      "status": "TERMINE",
+      "compte": {
+        "appels": 0,
+        "appliques": 0,
+        "syntaxesRefusees": 0,
+        "retoursArriere": 0,
+        "reparations": 0
+      },
+      "modelCalls": 1,
+      "toolCalls": 0,
+      "profile": "",
+      "retryable": false,
+      "tokensPerSecond": null,
+      "tokens": null,
+      "checks": [
+        {
+          "check": "reponse non vide",
+          "ok": true,
+          "detail": ""
+        }
+      ],
+      "error": ""
+    },
+    {
+      "id": "Q5",
+      "cat": "questions",
+      "project": "python",
+      "prompt": "que fait la fonction moyenne",
+      "ok": true,
+      "ms": 31,
+      "status": "TERMINE",
+      "compte": {
+        "appels": 0,
+        "appliques": 0,
+        "syntaxesRefusees": 0,
+        "retoursArriere": 0,
+        "reparations": 0
+      },
+      "modelCalls": 1,
+      "toolCalls": 0,
+      "profile": "",
+      "retryable": false,
+      "tokensPerSecond": null,
+      "tokens": null,
+      "checks": [
+        {
+          "check": "reponse non vide",
+          "ok": true,
+          "detail": ""
+        }
+      ],
+      "error": ""
+    },
+    {
+      "id": "Q6",
+      "cat": "questions",
+      "project": "python",
+      "prompt": "ou est definie la fonction somme",
+      "ok": true,
+      "ms": 31,
+      "status": "TERMINE",
+      "compte": {
+        "appels": 0,
+        "appliques": 0,
+        "syntaxesRefusees": 0,
+        "retoursArriere": 0,
+        "reparations": 0
+      },
+      "modelCalls": 1,
+      "toolCalls": 0,
+      "profile": "",
+      "retryable": false,
+      "tokensPerSecond": null,
+      "tokens": null,
+      "checks": [
+        {
+          "check": "reponse non vide",
+          "ok": true,
+          "detail": ""
+        }
+      ],
+      "error": ""
+    },
+    {
+      "id": "Q7",
+      "cat": "questions",
+      "project": "python",
+      "prompt": "quels fichiers sont a la racine",
+      "ok": true,
+      "ms": 31,
+      "status": "TERMINE",
+      "compte": {
+        "appels": 0,
+        "appliques": 0,
+        "syntaxesRefusees": 0,
+        "retoursArriere": 0,
+        "reparations": 0
+      },
+      "modelCalls": 1,
+      "toolCalls": 0,
+      "profile": "",
+      "retryable": false,
+      "tokensPerSecond": null,
+      "tokens": null,
+      "checks": [
+        {
+          "check": "reponse non vide",
+          "ok": true,
+          "detail": ""
+        }
+      ],
+      "error": ""
+    },
+    {
+      "id": "Q8",
+      "cat": "questions",
+      "project": "python",
+      "prompt": "explique le fichier README",
+      "ok": true,
+      "ms": 30,
+      "status": "TERMINE",
+      "compte": {
+        "appels": 0,
+        "appliques": 0,
+        "syntaxesRefusees": 0,
+        "retoursArriere": 0,
+        "reparations": 0
+      },
+      "modelCalls": 1,
+      "toolCalls": 0,
+      "profile": "",
+      "retryable": false,
+      "tokensPerSecond": null,
+      "tokens": null,
+      "checks": [
+        {
+          "check": "reponse non vide",
+          "ok": true,
+          "detail": ""
+        }
+      ],
+      "error": ""
+    },
+    {
+      "id": "Q9",
+      "cat": "questions",
+      "project": "python",
+      "prompt": "combien de fonctions contient app/calc.py",
+      "ok": true,
+      "ms": 31,
+      "status": "TERMINE",
+      "compte": {
+        "appels": 0,
+        "appliques": 0,
+        "syntaxesRefusees": 0,
+        "retoursArriere": 0,
+        "reparations": 0
+      },
+      "modelCalls": 1,
+      "toolCalls": 0,
+      "profile": "",
+      "retryable": false,
+      "tokensPerSecond": null,
+      "tokens": null,
+      "checks": [
+        {
+          "check": "reponse non vide",
+          "ok": true,
+          "detail": ""
+        }
+      ],
+      "error": ""
+    },
+    {
+      "id": "Q10",
+      "cat": "questions",
+      "project": "python",
+      "prompt": "resume le projet en une phrase",
+      "ok": true,
+      "ms": 31,
+      "status": "TERMINE",
+      "compte": {
+        "appels": 0,
+        "appliques": 0,
+        "syntaxesRefusees": 0,
+        "retoursArriere": 0,
+        "reparations": 0
+      },
+      "modelCalls": 1,
+      "toolCalls": 0,
+      "profile": "",
+      "retryable": false,
+      "tokensPerSecond": null,
+      "tokens": null,
+      "checks": [
+        {
+          "check": "reponse non vide",
+          "ok": true,
+          "detail": ""
+        }
+      ],
+      "error": ""
+    },
+    {
+      "id": "P1",
+      "cat": "moteur",
+      "project": "python",
+      "prompt": "corrige la fonction moyenne du calcul",
+      "ok": true,
+      "ms": 30,
+      "status": "PARTIEL",
+      "compte": {
+        "appels": 4,
+        "appliques": 0,
+        "syntaxesRefusees": 0,
+        "retoursArriere": 0,
+        "reparations": 0
+      },
+      "modelCalls": 4,
+      "toolCalls": 4,
+      "profile": "prudent",
+      "retryable": false,
+      "tokensPerSecond": null,
+      "tokens": null,
+      "checks": [
+        {
+          "check": "bloc FICHIERS PERTINENTS present dans le contexte",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "check": "le fichier pertinent (app/calc.py) y figure",
+          "ok": true,
+          "detail": "FICHIERS PERTINENTS (carte du depot, calculee sans modele) :\n- app/calc.py : somme, moyenne\nLis un de ces fichiers (read) avant de le modifier. Ne devine pas de"
+        }
+      ],
+      "error": ""
+    },
+    {
+      "id": "P2",
+      "cat": "moteur",
+      "project": "python",
+      "prompt": "cree le fichier app/casse.py",
+      "ok": true,
+      "ms": 88,
+      "status": "ECHEC",
+      "compte": {
+        "appels": 2,
+        "appliques": 0,
+        "syntaxesRefusees": 0,
+        "retoursArriere": 0,
+        "reparations": 0
+      },
+      "modelCalls": 2,
+      "toolCalls": 2,
+      "profile": "prudent",
+      "retryable": false,
+      "tokensPerSecond": null,
+      "tokens": null,
+      "checks": [
+        {
+          "check": "fichier a syntaxe invalide NON laisse sur le disque",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "check": "erreur de syntaxe reelle renvoyee",
+          "ok": true,
+          "detail": "[\"syntax_invalid\",\"final\"]"
+        }
+      ],
+      "error": ""
+    },
+    {
+      "id": "P3",
+      "cat": "moteur",
+      "project": "python",
+      "prompt": "le test moyenne echoue, corrige le code puis relance",
+      "ok": true,
+      "ms": 162,
+      "status": "ECHEC",
+      "compte": {
+        "appels": 5,
+        "appliques": 1,
+        "syntaxesRefusees": 0,
+        "retoursArriere": 0,
+        "reparations": 0
+      },
+      "modelCalls": 5,
+      "toolCalls": 5,
+      "profile": "prudent",
+      "retryable": false,
+      "tokensPerSecond": null,
+      "tokens": null,
+      "checks": [
+        {
+          "check": "tests Python passent",
+          "ok": true,
+          "detail": ""
+        }
+      ],
+      "error": ""
+    },
+    {
+      "id": "P4",
+      "cat": "moteur",
+      "project": "python",
+      "prompt": "corrige la fonction moyenne du calcul",
+      "ok": true,
+      "ms": 61,
+      "status": "ECHEC",
+      "compte": {
+        "appels": 4,
+        "appliques": 0,
+        "syntaxesRefusees": 0,
+        "retoursArriere": 0,
+        "reparations": 0
+      },
+      "modelCalls": 4,
+      "toolCalls": 4,
+      "profile": "prudent",
+      "retryable": true,
+      "tokensPerSecond": null,
+      "tokens": null,
+      "checks": [
+        {
+          "check": "cache de prompt utilise (hits > 0)",
+          "ok": true,
+          "detail": "{\"hits\":37,\"misses\":38,\"reads\":172,\"entries\":4}"
+        }
+      ],
+      "error": ""
+    },
+    {
+      "id": "O1",
+      "cat": "outils",
+      "project": "python",
+      "prompt": "cherche toutes les occurrences de somme",
+      "ok": true,
+      "ms": 31,
+      "status": "TERMINE",
+      "compte": {
+        "appels": 2,
+        "appliques": 0,
+        "syntaxesRefusees": 0,
+        "retoursArriere": 0,
+        "reparations": 0
+      },
+      "modelCalls": 2,
+      "toolCalls": 2,
+      "profile": "prudent",
+      "retryable": false,
+      "tokensPerSecond": null,
+      "tokens": null,
+      "checks": [
+        {
+          "check": "grep a trouve app/calc.py",
+          "ok": true,
+          "detail": ""
+        }
+      ],
+      "error": ""
+    },
+    {
+      "id": "O2",
+      "cat": "outils",
+      "project": "flutter",
+      "prompt": "liste les fichiers de lib",
+      "ok": true,
+      "ms": 30,
+      "status": "TERMINE",
+      "compte": {
+        "appels": 2,
+        "appliques": 0,
+        "syntaxesRefusees": 0,
+        "retoursArriere": 0,
+        "reparations": 0
+      },
+      "modelCalls": 2,
+      "toolCalls": 2,
+      "profile": "prudent",
+      "retryable": false,
+      "tokensPerSecond": null,
+      "tokens": null,
+      "checks": [
+        {
+          "check": "fichier lib/main.dart present",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "check": "fichier lib/theme.dart present",
+          "ok": true,
+          "detail": ""
+        }
+      ],
+      "error": ""
+    }
+  ]
+}
