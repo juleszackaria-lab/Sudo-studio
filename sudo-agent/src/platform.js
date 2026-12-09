@@ -77,6 +77,44 @@ const SPECS = {
       stack: { type: 'string', description: 'node|python|dart|java|go|rust.' },
     }, required: ['type'],
   },
+  // D1 : DevOps reel. Ces outils demandent un PLAN au backend et le rendent a
+  // l'utilisateur ; ils ne lancent RIEN eux-memes. L'execution se fait dans le
+  // panneau DevOps (section Execution) apres approbation a usage unique.
+  devops_tools_read: {
+    domain: 'devops', kind: 'read', feature: 'devops', mutating: false,
+    description: 'Outils DevOps detectes (docker, compose, kubectl, helm, ssh).',
+    props: {}, required: [],
+  },
+  docker_build: {
+    domain: 'devops', kind: 'run', feature: 'devops', mutating: false,
+    description: 'Prepare la construction de l image Docker (plan + approbation dans le panneau).',
+    props: { tag: { type: 'string', description: 'mon-app:1.0' } }, required: [],
+  },
+  docker_compose_up: {
+    domain: 'devops', kind: 'run', feature: 'devops', mutating: false,
+    description: 'Prepare docker compose up (plan + approbation).',
+    props: { fichier: { type: 'string', description: 'docker-compose.yml' } }, required: [],
+  },
+  docker_stop: {
+    domain: 'devops', kind: 'run', feature: 'devops', mutating: false,
+    description: 'Prepare l arret d un conteneur (plan + approbation).',
+    props: { conteneur: { type: 'string' } }, required: ['conteneur'],
+  },
+  docker_logs: {
+    domain: 'devops', kind: 'read', feature: 'devops', mutating: false,
+    description: 'Journaux reels d un conteneur Docker (lecture, secrets masques).',
+    props: { conteneur: { type: 'string' }, lignes: { type: 'number' } }, required: ['conteneur'],
+  },
+  deploy_run: {
+    domain: 'devops', kind: 'run', feature: 'devops', mutating: false,
+    description: 'Prepare un deploiement sur une cible declaree (plan + approbation unique).',
+    props: { cible: { type: 'string' } }, required: ['cible'],
+  },
+  deploy_rollback: {
+    domain: 'devops', kind: 'run', feature: 'devops', mutating: false,
+    description: 'Prepare le retour arriere d une cible (plan + approbation).',
+    props: { cible: { type: 'string' } }, required: ['cible'],
+  },
   doctor_read: {
     domain: 'doctor', kind: 'read', feature: 'doctor', mutating: false,
     description: 'Dernier diagnostic System Doctor (outils, runtime, systeme).',
@@ -517,6 +555,42 @@ async function licenseStatus(ctx) {
   };
 }
 
+// ------------------------------------------------------------------ D1 devops
+/** Nom d'image par defaut : dossier du projet, minuscules, sans accents. */
+function defaultImageTag(ctx) {
+  const base = path.basename(String((ctx && ctx.root) || 'app'))
+    .toLowerCase().replace(/[^a-z0-9_.-]+/g, '-').replace(/^[-.]+|[-.]+$/g, '') || 'app';
+  return base + ':local';
+}
+
+/**
+ * Demande un PLAN au backend (commande exacte) et le rend a l'utilisateur.
+ * Aucune execution : le plan s'approuve dans le panneau DevOps (section
+ * Execution), ce qui consomme un jeton a usage unique.
+ */
+async function devopsPlan(ctx, op, params) {
+  const r = await backendCall(ctx, 'POST', '/api/devops/plan',
+    { op, cwd: ctx.root, params: params || {} }, 20000);
+  if (r.status === 403) {
+    const b = r.body || {};
+    return { tool: op, ok: false, code: 'not_in_edition',
+      error: 'fonction non incluse dans votre edition (' + (b.feature || 'devops') + ') - edition ' + (b.edition || '?') };
+  }
+  if (!r.ok || !r.body) {
+    return { tool: op, ok: false, code: 'backend_offline', error: 'backend injoignable pour le plan DevOps' };
+  }
+  if (!r.body.success || !r.body.plan) {
+    return { tool: op, ok: false, code: 'plan_refused',
+      error: 'plan refuse : ' + ((r.body && r.body.error) || 'raison inconnue') };
+  }
+  return {
+    plan: r.body.plan,
+    resume: 'Approuver dans le panneau DevOps, section Execution, pour lancer la commande ' +
+      '(approbation unique, 180 s).',
+    source: 'backend /api/devops/plan (reel)',
+  };
+}
+
 // ------------------------------------------------------------------ summaries
 // One bounded French summary per tool. The model gets this text; the full
 // (already masked) object travels in data for the UI.
@@ -546,6 +620,20 @@ function summarize(name, r, maxChars) {
     s = 'DevOps : ' + r.nb + ' fichier(s) de pipeline/docker.\n' +
       r.pipelines.slice(0, 12).map((p) => '- ' + p.fichier + (p.etapes ? ' (' + p.etapes + ' etapes)' : '') + (p.erreur ? ' ERREUR: ' + p.erreur : '')).join('\n') +
       (r.erreurs.length ? '\nErreurs : ' + r.erreurs.join(' | ') : '');
+  } else if (name === 'docker_logs') {
+    s = 'Journaux du conteneur ' + r.conteneur + ' (' + String(r.lignes || '').split(/\r?\n/).length + ' ligne(s)) :\n' +
+      String(r.lignes || '').split(/\r?\n/).slice(-20).join('\n');
+  } else if (r && r.plan && r.plan.command) {
+    const p = r.plan;
+    s = 'Plan DevOps prepare (rien n a ete execute) :\n' +
+      '  ' + p.command.tool + ' ' + (p.command.args || []).join(' ') + '\n' +
+      '  dossier : ' + p.command.cwd + '\n' +
+      (p.ports && p.ports.length ? '  ports : ' + p.ports.join(', ') + '\n' : '') +
+      (p.volumes && p.volumes.length ? '  volumes : ' + p.volumes.join(', ') + '\n' : '') +
+      '  ' + (r.resume || '') + ' (plan ' + p.plan_id + ', valable jusqu a ' + p.expires_at + ')';
+  } else if (name === 'devops_tools_read') {
+    const t = r.outils || {};
+    s = 'Outils DevOps : ' + Object.keys(t).map((k) => k + '=' + (t[k].present ? 'present' : 'absent')).join(', ');
   } else if (name === 'doctor_run' || name === 'doctor_read') {
     s = 'System Doctor : score ' + (r.score === null ? '?' : r.score) + '/100. Manquants : ' + (r.manquants.length ? r.manquants.join(', ') : 'aucun') + '.\n' +
       r.checks.slice(0, 14).map((c) => '- ' + c.nom + ' : ' + c.statut + (c.valeur ? ' (' + c.valeur + ')' : '')).join('\n');
@@ -619,6 +707,39 @@ async function run(ctx, name, args) {
         }
         if (!r.ok || !r.body) return { tool: name, ok: false, code: 'backend_offline', error: 'backend injoignable pour devops_generate' };
         payload = { fichier: r.body.filename || r.body.file || type, contenu: String(r.body.content || ''), source: 'backend /api/devops/generate (reel)' };
+        break;
+      }
+      case 'devops_tools_read': {
+        const r = await backendCall(ctx, 'GET', '/api/devops/tools', null, 15000);
+        if (!r.ok || !r.body) return { tool: name, ok: false, code: 'backend_offline', error: 'backend injoignable pour devops_tools_read' };
+        payload = { outils: r.body.tools || {}, source: 'backend /api/devops/tools (reel)' };
+        break;
+      }
+      case 'docker_build': {
+        const tag = String(a.tag || '').trim() || defaultImageTag(ctx);
+        payload = await devopsPlan(ctx, 'docker.build', { tag });
+        break;
+      }
+      case 'docker_compose_up':
+        payload = await devopsPlan(ctx, 'docker.compose.up', { fichier: String(a.fichier || 'docker-compose.yml') });
+        break;
+      case 'docker_stop':
+        payload = await devopsPlan(ctx, 'docker.stop', { name: String(a.conteneur || '') });
+        break;
+      case 'deploy_run':
+        payload = await devopsPlan(ctx, 'deploy', { targetId: String(a.cible || '') });
+        break;
+      case 'deploy_rollback':
+        payload = await devopsPlan(ctx, 'deploy.rollback', { targetId: String(a.cible || '') });
+        break;
+      case 'docker_logs': {
+        const c = String(a.conteneur || '').trim();
+        if (!c) return { tool: name, ok: false, code: 'bad_args', error: 'docker_logs : nom du conteneur requis' };
+        const r = await backendCall(ctx, 'POST', '/api/devops/docker/logs',
+          { cwd: ctx.root, name: c, tail: Number(a.lignes) || 200 }, 30000);
+        if (!r.ok || !r.body) return { tool: name, ok: false, code: 'backend_offline',
+          error: 'backend injoignable ou conteneur inconnu : ' + ((r.body && r.body.error) || '') };
+        payload = { conteneur: c, lignes: String(r.body.stdout || ''), source: 'backend /api/devops/docker/logs (reel)' };
         break;
       }
       case 'doctor_run':

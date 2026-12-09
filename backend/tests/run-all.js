@@ -50,7 +50,10 @@ suites.push({ file: path.join(testsDir, 'test-e1-3.js'), cwd: testsDir });
 // E2 : suites PURES de l etape 2 (profils de modele, materiel, sonde) et de
 // l etape 2/3 (modele guide, edition fiable, boucle de verification).
 // Quelques secondes, aucun modele reel, aucun reseau sortant.
-for (const f of ['test-e2-1.js', 'test-e2-2.js', 'test-e2-3.js', 'test-e3-1.js', 'test-e3-2.js', 'test-e3-3.js', 'test-h1-durcissement.js']) {
+// D1 : DevOps REEL (moteur d execution, plans/approbations, Docker, Dockerfile,
+// Kubernetes, deploiement opt-in, pipelines). Faux docker/kubectl dans le PATH :
+// environ 12 s, aucun reseau, aucun vrai Docker.
+for (const f of ['test-e2-1.js', 'test-e2-2.js', 'test-e2-3.js', 'test-e3-1.js', 'test-e3-2.js', 'test-e3-3.js', 'test-h1-durcissement.js', 'test-d1-devops.js']) {
     const fp = path.join(testsDir, f);
     if (fs.existsSync(fp)) suites.push({ file: fp, cwd: testsDir });
     else console.log('SKIP ' + f + ' (absent)');

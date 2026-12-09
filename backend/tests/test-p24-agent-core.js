@@ -597,7 +597,13 @@ t('G1', 'tools registered (P25), permissions ask-mutating', async () => {
     // is UNCHANGED: platform tools are never in the default surface, the
     // pre-router (router.js) exposes at most six of them per turn.
     // E1-2 : +admin_read (gestion centralisee EN LECTURE, gate par l'edition).
-    const expected = ['admin_read', 'analyze', 'append', 'bash', 'ci', 'copy_project', 'delegate', 'delete', 'devops_generate', 'devops_read',
+    // D1 : +7 outils DevOps REELS (plan + approbation a usage unique) :
+    // devops_tools_read, docker_build, docker_compose_up, docker_stop,
+    // docker_logs, deploy_run, deploy_rollback. La surface par PROFIL ne
+    // bouge pas (outils de plateforme, hors surface par defaut).
+    const expected = ['admin_read', 'analyze', 'append', 'bash', 'ci', 'copy_project', 'delegate', 'delete',
+      'deploy_rollback', 'deploy_run', 'devops_generate', 'devops_read', 'devops_tools_read',
+      'docker_build', 'docker_compose_up', 'docker_logs', 'docker_stop',
       'doctor', 'doctor_read', 'doctor_run', 'done', 'edit', 'environment_read', 'exec_poll',
       'exec_start', 'exec_stop', 'extensions_describe', 'extensions_list', 'gen_check', 'gen_phase',
       'gen_report', 'gen_restore', 'gen_start', 'glob', 'grep', 'license_status', 'list', 'logs_read',
@@ -605,7 +611,7 @@ t('G1', 'tools registered (P25), permissions ask-mutating', async () => {
       'read', 'rename', 'reply', 'runtime_status', 'sdk', 'secaudit', 'security_audit_read',
       'security_audit_run', 'skill', 'skill_load', 'subagent', 'task', 'todo', 'write'];
     assert(JSON.stringify(names) === JSON.stringify(expected), 'tool names: ' + names.join(','));
-    assert(names.length === 51, 'registry size: ' + names.length);
+    assert(names.length === 58, 'registry size: ' + names.length);
     for (const x of tl.body.tools) assert(!('handler' in x), 'handler leaked');
     const pm = await httpJson(hs.port, a.token, 'GET', '/permissions');
     assert(pm.status === 200 && pm.body.mode === 'ask-mutating', 'permissions mode');

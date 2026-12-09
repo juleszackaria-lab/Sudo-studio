@@ -1414,12 +1414,177 @@ async function generateKubernetes(type = 'deployment') {
     }
 }
 
+// ============================================================================
+// D1 - DEVOPS REEL (plus aucune commande "coming soon")
+// Le backend construit la commande exacte, l'utilisateur voit le plan et
+// approuve ; l'execution est journalisee cote backend (runs/ + audit.jsonl).
+// ============================================================================
+
+function devopsProjectDir() {
+    const f = vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders[0];
+    if (!f) {
+        vscode.window.showWarningMessage('Ouvrez un dossier de projet avant de lancer une operation DevOps.');
+        return null;
+    }
+    return f.uri.fsPath;
+}
+
+function devopsErrorText(e) {
+    const b = e && e.response && e.response.data;
+    if (b && b.error) return String(b.error);
+    return String((e && e.message) || e);
+}
+
+function planToMarkdown(plan) {
+    const lignes = [];
+    lignes.push('# Plan DevOps (rien n\'est encore execute)');
+    lignes.push('');
+    lignes.push('**Commande exacte** : `' + plan.command.tool + ' ' + (plan.command.args || []).join(' ') + '`');
+    lignes.push('');
+    lignes.push('- Dossier : `' + plan.command.cwd + '`');
+    if (plan.files && plan.files.length) lignes.push('- Fichiers : ' + plan.files.map((f) => '`' + f + '`').join(', '));
+    if (plan.ports && plan.ports.length) lignes.push('- Ports : ' + plan.ports.join(', '));
+    if (plan.volumes && plan.volumes.length) lignes.push('- Volumes : ' + plan.volumes.join(', '));
+    if (plan.removes && plan.removes.length) lignes.push('- **Supprime** : ' + plan.removes.join(', '));
+    if (plan.dry_run_available) lignes.push('- Essai a blanc possible : ' + (plan.dry_run_hint || 'oui'));
+    lignes.push('');
+    lignes.push('Approbation **a usage unique**, valable jusqu\'a ' + plan.expires_at + '.');
+    return lignes.join('\n');
+}
+
+async function showPlan(plan, titre) {
+    const doc = await vscode.workspace.openTextDocument({ content: planToMarkdown(plan), language: 'markdown' });
+    await vscode.window.showTextDocument(doc, { preview: true, viewColumn: vscode.ViewColumn.Beside });
+    const choix = await vscode.window.showWarningMessage(
+        titre + ' — ' + plan.summary,
+        { modal: true, detail: plan.command.tool + ' ' + (plan.command.args || []).join(' ') },
+        'Approuver et executer');
+    return choix === 'Approuver et executer';
+}
+
+async function devopsPlanAndRun(op, params, titre, canned) {
+    const backend = getBackendService();
+    let plan;
+    try {
+        const r = await backend.devopsPlan(op, params);
+        if (!r || !r.success || !r.plan) {
+            vscode.window.showErrorMessage('Plan refuse : ' + ((r && r.error) || 'raison inconnue'));
+            return null;
+        }
+        plan = r.plan;
+    } catch (e) {
+        vscode.window.showErrorMessage('Backend injoignable ou plan refuse : ' + devopsErrorText(e));
+        return null;
+    }
+    if (op !== 'dockerfile.measure') {
+        const ok = await showPlan(plan, titre);
+        if (!ok) { vscode.window.showInformationMessage('Operation annulee (rien n a ete execute).'); return null; }
+    }
+    try {
+        const res = await backend.devopsExecute(plan);
+        if (res && res.success) {
+            vscode.window.showInformationMessage(titre + ' : termine (code ' + res.exitCode + ', ' +
+                Math.round((res.durationMs || 0) / 100) / 10 + ' s).');
+        } else if (res && res.rollback && res.rollback.executed) {
+            vscode.window.showWarningMessage(titre + ' : sante en echec, retour arriere ' +
+                (res.rollback.ok ? 'execute' : 'en echec') + '.');
+        } else {
+            vscode.window.showErrorMessage(titre + ' : echec — ' + ((res && res.error) || 'voir le journal du run'));
+        }
+        return res;
+    } catch (e) {
+        vscode.window.showErrorMessage(titre + ' : echec — ' + devopsErrorText(e));
+        return null;
+    }
+}
+
 async function buildDocker() {
-    vscode.window.showInformationMessage('Docker build feature coming soon');
+    const cwd = devopsProjectDir();
+    if (!cwd) return;
+    const nom = path.basename(cwd).toLowerCase().replace(/[^a-z0-9_.-]+/g, '-').replace(/^[-.]+|[-.]+$/g, '') || 'app';
+    const tag = await vscode.window.showInputBox({
+        prompt: 'Nom et version de l image a construire',
+        value: nom + ':local',
+        validateInput: (v) => (/^[a-z0-9]([a-z0-9._\/-]*)(:[a-zA-Z0-9._-]{1,128})?$/.test(v) ? null : 'nom d image invalide'),
+    });
+    if (!tag) return;
+    await devopsPlanAndRun('docker.build', { cwd, tag }, 'Construire l image Docker');
 }
 
 async function optimizeDocker() {
-    vscode.window.showInformationMessage('Docker optimization feature coming soon');
+    const cwd = devopsProjectDir();
+    if (!cwd) return;
+    const backend = getBackendService();
+    let a;
+    try {
+        a = await backend.devopsDockerfileAnalyze({ cwd });
+    } catch (e) {
+        vscode.window.showErrorMessage('Analyse impossible : ' + devopsErrorText(e));
+        return;
+    }
+    if (!a || !a.success) {
+        vscode.window.showErrorMessage('Analyse impossible : ' + ((a && a.error) || 'Dockerfile introuvable'));
+        return;
+    }
+    const constats = (a.findings || []).map((f) => '- [' + f.severity + '] ' + f.message);
+    const md = ['# Dockerfile : ' + a.file, '', 'Score deterministe : **' + a.score + '/100**', '',
+        '## Constats (regles fixes, aucun modele)', ...(constats.length ? constats : ['- aucun constat'])];
+    if (a.proposal && a.proposal.diff) {
+        md.push('', '## Correction proposee (diff)', '```diff', a.proposal.diff, '```');
+        if (a.proposal.note) md.push('', '_' + a.proposal.note + '_');
+    } else if (a.proposal && a.proposal.refused) {
+        md.push('', 'Aucune correction proposee : ' + a.proposal.refused);
+    }
+    const doc = await vscode.workspace.openTextDocument({ content: md.join('\n'), language: 'markdown' });
+    await vscode.window.showTextDocument(doc, { preview: true, viewColumn: vscode.ViewColumn.Beside });
+
+    const choix = await vscode.window.showQuickPick([
+        { label: 'Appliquer le Dockerfile propose', id: 'apply' },
+        { label: 'Mesurer avant / apres (2 constructions reelles)', id: 'measure' },
+        { label: 'Fermer', id: 'close' },
+    ], { placeHolder: 'Dockerfile : score ' + a.score + '/100, ' + (a.findings || []).length + ' constat(s)' });
+    if (!choix || choix.id === 'close') return;
+
+    if (choix.id === 'measure') {
+        // Mesure honnete : le candidat est ecrit dans .sudo-devops/ (jamais a la
+        // racine), puis les DEUX tailles viennent de vraies constructions.
+        if (!a.proposal || !a.proposal.candidate) {
+            vscode.window.showWarningMessage('Aucun Dockerfile candidat a mesurer.');
+            return;
+        }
+        const dossier = path.join(cwd, '.sudo-devops');
+        fs.mkdirSync(dossier, { recursive: true });
+        const candidat = path.join(dossier, 'Dockerfile.proposed');
+        fs.writeFileSync(candidat, a.proposal.candidate, 'utf8');
+        const avant = await devopsPlanAndRun('dockerfile.measure', { cwd, tag: 'sudo-mesure-avant:' + Date.now() },
+            'Mesure AVANT (Dockerfile actuel)');
+        const apres = await devopsPlanAndRun('dockerfile.measure',
+            { cwd, tag: 'sudo-mesure-apres:' + Date.now(), dockerfile: '.sudo-devops/Dockerfile.proposed' },
+            'Mesure APRES (Dockerfile propose)');
+        if (avant && avant.measured && apres && apres.measured) {
+            vscode.window.showInformationMessage('Taille mesuree : avant ' + avant.size_mb + ' Mo, apres ' +
+                apres.size_mb + ' Mo (' + (apres.size_bytes - avant.size_bytes >= 0 ? '+' : '') +
+                Math.round((apres.size_bytes - avant.size_bytes) / 104857.6) / 10 + ' Mo).');
+        } else {
+            vscode.window.showWarningMessage('Taille non mesuree (Docker absent ou construction en echec) : ' +
+                ((avant && avant.error) || (apres && apres.error) || 'raison inconnue'));
+        }
+        return;
+    }
+
+    if (choix.id === 'apply') {
+        if (!a.proposal || !a.proposal.candidate) return;
+        const ok = await vscode.window.showWarningMessage(
+            'Remplacer ' + a.file + ' par le Dockerfile propose ?',
+            { modal: true, detail: 'Une sauvegarde sera ecrite a cote (.sudo-devops/Dockerfile.bak).' }, 'Remplacer');
+        if (ok !== 'Remplacer') return;
+        const dossier = path.join(cwd, '.sudo-devops');
+        fs.mkdirSync(dossier, { recursive: true });
+        fs.copyFileSync(a.file, path.join(dossier, 'Dockerfile.bak'));
+        fs.writeFileSync(a.file, a.proposal.candidate, 'utf8');
+        vscode.window.showInformationMessage('Dockerfile remplace (sauvegarde : .sudo-devops/Dockerfile.bak). ' +
+            'La taille n est pas encore mesuree : utilisez "Mesurer avant / apres".');
+    }
 }
 
 async function applyTemplate(templateType) {

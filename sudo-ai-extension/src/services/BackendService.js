@@ -267,6 +267,91 @@ class BackendService {
     }
 
     /**
+     * D1 - DEVOPS REEL.
+     * Toutes ces methodes parlent au backend et ne devinent rien. Les actions
+     * qui MODIFIENT l'etat passent par un plan + un jeton d'approbation a
+     * usage unique (planDevops puis executeDevops).
+     */
+    async devopsTools(fresh = false) {
+        const r = await axios.get(`${this.baseUrl}/api/devops/tools${fresh ? '?fresh=1' : ''}`,
+            { headers: this.getHeaders(), timeout: 15000 });
+        return r.data;
+    }
+
+    async devopsPlan(op, params) {
+        const r = await axios.post(`${this.baseUrl}/api/devops/plan`, { op, params },
+            { headers: this.getHeaders(), timeout: 20000 });
+        return r.data;
+    }
+
+    async devopsExecute(plan) {
+        const r = await axios.post(`${this.baseUrl}/api/devops/execute`,
+            { plan_id: plan.plan_id, approval_token: plan.approval_token },
+            { headers: this.getHeaders(), timeout: 30 * 60 * 1000 });
+        return r.data;
+    }
+
+    async devopsRuns(limit = 20) {
+        const r = await axios.get(`${this.baseUrl}/api/devops/runs?limit=${limit}`,
+            { headers: this.getHeaders(), timeout: 15000 });
+        return r.data;
+    }
+
+    async devopsRunDetail(id, lines = 200) {
+        const r = await axios.get(`${this.baseUrl}/api/devops/runs/${encodeURIComponent(id)}?lines=${lines}`,
+            { headers: this.getHeaders(), timeout: 15000 });
+        return r.data;
+    }
+
+    async devopsCancel(runId) {
+        const r = await axios.post(`${this.baseUrl}/api/devops/cancel`, { run_id: runId },
+            { headers: this.getHeaders(), timeout: 10000 });
+        return r.data;
+    }
+
+    async devopsRead(kind, body) {
+        const map = {
+            images: '/api/devops/docker/images',
+            ps: '/api/devops/docker/ps',
+            logs: '/api/devops/docker/logs',
+            stats: '/api/devops/docker/stats',
+        };
+        const r = await axios.post(`${this.baseUrl}${map[kind]}`, body || {},
+            { headers: this.getHeaders(), timeout: 60000 });
+        return r.data;
+    }
+
+    async devopsComposeConfig(body) {
+        const r = await axios.post(`${this.baseUrl}/api/devops/docker/compose/config`, body,
+            { headers: this.getHeaders(), timeout: 60000 });
+        return r.data;
+    }
+
+    async devopsDockerfileAnalyze(body) {
+        const r = await axios.post(`${this.baseUrl}/api/devops/dockerfile/analyze`, body,
+            { headers: this.getHeaders(), timeout: 30000 });
+        return r.data;
+    }
+
+    async devopsK8s(body) {
+        const r = await axios.post(`${this.baseUrl}/api/devops/k8s/contexts`, body || {},
+            { headers: this.getHeaders(), timeout: 30000 });
+        return r.data;
+    }
+
+    async devopsTargets() {
+        const r = await axios.get(`${this.baseUrl}/api/devops/targets`,
+            { headers: this.getHeaders(), timeout: 15000 });
+        return r.data;
+    }
+
+    async devopsPipeline(body) {
+        const r = await axios.post(`${this.baseUrl}/api/devops/pipeline/generate`, body,
+            { headers: this.getHeaders(), timeout: 60000 });
+        return r.data;
+    }
+
+    /**
      * DEVOPS - Generate CI/CD pipeline
      * FIX: was missing 'type' field; map platform to correct type value
      */

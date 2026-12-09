@@ -18,6 +18,7 @@ workflow, un test, `package.json` ou un document d'exploitation.
 | `collect-and-verify-p74.ps1` | Collecte et verification P74 (auth, panneaux) | a la main |
 | `keygen-advisory.ps1` | Paire de cles des avis signes + signature/verification d'un `advisories.json` (**sur le PC du mainteneur uniquement**) | a la main (H1-D) |
 | `customize-vscodium.ps1` | Personnalisation du binaire editeur (icone, marque) | packager (copie) |
+| `devops-recette.ps1` | **D1** : recette DevOps sur un vrai Docker Desktop (build mesure, run, sante, logs, compose up/down, arret, suppression, historique, audit, refus) ; ecrit `scripts/devops-recette-resultat.txt` (PASS/FAIL) | a la main, sur le PC Windows |
 
 ## Bancs et mesures
 

@@ -37,6 +37,7 @@
       "utils/**/*.js",
       "ai/**/*.js",
       "doctor/**/*.js",
+      "devops/**/*.js",
       "installers/**/*.js",
       "config/**/*.js",
       "src/**/*.js",

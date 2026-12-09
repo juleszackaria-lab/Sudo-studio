@@ -15,6 +15,7 @@ const { exec } = require('child_process');
 const crypto = require('crypto');
 const os = require('os'); // P34(c): temp diff file
 const { appendAudit } = require('../utils/auditLog');
+const { getBackendService } = require('../services/BackendService'); // D1 : execution reelle
 
 // -- P34: GitHub Actions per-stack pipelines (test + build + gated docker) --
 // Setup = toolchain + clean install. Test = checks + tests. Build = package.
@@ -177,6 +178,14 @@ class DevOpsPanel {
             }
             case 'refreshProject':       await this.detectProject(); break;
             case 'aiGenerate':           await this.aiGenerate(msg.prompt, msg.fileType); break;
+            // D1 : EXECUTION REELLE (backend). Rien n'est lance sans approbation.
+            case 'execRefresh':          await this.execRefresh(); break;
+            case 'execPlan':             await this.execPlan(msg); break;
+            case 'execApprove':          await this.execApprove(msg); break;
+            case 'execRead':             await this.execRead(msg); break;
+            case 'execAnalyze':          await this.execAnalyze(); break;
+            case 'execK8s':              await this.execK8s(); break;
+            case 'execRunLog':           await this.execRunLog(msg); break;
         }
     }
 
@@ -797,6 +806,100 @@ server {
         }
     }
 
+    // ── D1 : EXECUTION REELLE ───────────────────────────────────────────────
+    devopsCwd() {
+        const folder = vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders[0];
+        return folder ? folder.uri.fsPath : null;
+    }
+
+    execError(e) {
+        const b = e && e.response && e.response.data;
+        const texte = (b && b.error) ? String(b.error) : String((e && e.message) || e);
+        this.panel.webview.postMessage({ type: 'execError', text: texte });
+    }
+
+    async execRefresh() {
+        const cwd = this.devopsCwd();
+        try {
+            const b = getBackendService();
+            const t = await b.devopsTools(true);
+            let runs = [];
+            try { const h = await b.devopsRuns(15); runs = (h && h.runs) || []; } catch (_) { runs = []; }
+            this.panel.webview.postMessage({ type: 'execState', tools: (t && t.tools) || {},
+                runs, cwd, platform: (t && t.platform) || null });
+        } catch (e) {
+            // Backend injoignable : le panneau reste utilisable (generation
+            // locale), seule la partie EXECUTION est indisponible. On le dit
+            // sans crier "erreur".
+            this.panel.webview.postMessage({ type: 'execState', tools: {}, runs: [], offline: true });
+        }
+    }
+
+    async execPlan(msg) {
+        const cwd = this.devopsCwd();
+        if (!cwd) { this.panel.webview.postMessage({ type: 'execError', text: 'Ouvrez un dossier de projet.' }); return; }
+        const params = Object.assign({ cwd }, msg.params || {});
+        try {
+            const b = getBackendService();
+            const r = await b.devopsPlan(msg.op, params);
+            if (!r || !r.success || !r.plan) {
+                this.panel.webview.postMessage({ type: 'execError', text: 'Plan refuse : ' + ((r && r.error) || 'raison inconnue') });
+                return;
+            }
+            this.panel.webview.postMessage({ type: 'execPlan', plan: r.plan, label: msg.label || msg.op });
+        } catch (e) { this.execError(e); }
+    }
+
+    async execApprove(msg) {
+        try {
+            const b = getBackendService();
+            const r = await b.devopsExecute(msg.plan);
+            this.panel.webview.postMessage({ type: 'execResult', result: r });
+            await this.execRefresh();
+        } catch (e) { this.execError(e); }
+    }
+
+    async execRead(msg) {
+        const cwd = this.devopsCwd();
+        try {
+            const b = getBackendService();
+            let r;
+            if (msg.kind === 'composeConfig') {
+                r = await b.devopsComposeConfig({ cwd, file: (msg.params && msg.params.file) || 'docker-compose.yml' });
+            } else {
+                r = await b.devopsRead(msg.kind, Object.assign({ cwd }, msg.params || {}));
+            }
+            this.panel.webview.postMessage({ type: 'execReadResult', kind: msg.kind,
+                text: String((r && (r.stdout || r.stderr || r.error)) || ''), ok: !!(r && r.success) });
+        } catch (e) { this.execError(e); }
+    }
+
+    async execAnalyze() {
+        const cwd = this.devopsCwd();
+        try {
+            const b = getBackendService();
+            const r = await b.devopsDockerfileAnalyze({ cwd });
+            this.panel.webview.postMessage({ type: 'execAnalyze', data: r });
+        } catch (e) { this.execError(e); }
+    }
+
+    async execK8s() {
+        const cwd = this.devopsCwd();
+        try {
+            const b = getBackendService();
+            const r = await b.devopsK8s({ cwd });
+            this.panel.webview.postMessage({ type: 'execK8s', data: r });
+        } catch (e) { this.execError(e); }
+    }
+
+    async execRunLog(msg) {
+        try {
+            const b = getBackendService();
+            const r = await b.devopsRunDetail(msg.runId, 200);
+            this.panel.webview.postMessage({ type: 'execLog', run: r });
+        } catch (e) { this.execError(e); }
+    }
+
     getHtmlContent() {
         return `<!DOCTYPE html>
 <html lang="fr">
@@ -935,6 +1038,58 @@ ${guardSnippet()}
         </div>
     </div>
 
+    <!-- D1 : EXECUTION REELLE (backend, approbation obligatoire) -->
+    <div class="section">
+        <div class="section-title">&#9654; Executer (backend, avec approbation)</div>
+        <div id="execTools" style="font-size:11px;color:var(--vscode-descriptionForeground);margin-bottom:10px">
+            Outils : detection en cours...
+        </div>
+        <div class="gen-grid">
+            <div class="gen-card" onclick="execPlanDocker()">
+                <div class="icon">&#128295;</div>
+                <div class="name">Construire l'image</div>
+                <div class="desc">Plan affiche, puis construction reelle</div>
+            </div>
+            <div class="gen-card" onclick="execRead('images')">
+                <div class="icon">&#128230;</div>
+                <div class="name">Images</div>
+                <div class="desc">docker images (lecture)</div>
+            </div>
+            <div class="gen-card" onclick="execRead('ps')">
+                <div class="icon">&#128225;</div>
+                <div class="name">Conteneurs</div>
+                <div class="desc">docker ps -a (lecture)</div>
+            </div>
+            <div class="gen-card" onclick="execRead('composeConfig')">
+                <div class="icon">&#9989;</div>
+                <div class="name">Valider compose</div>
+                <div class="desc">docker compose config (aucun lancement)</div>
+            </div>
+            <div class="gen-card" onclick="vscPost({type:'execAnalyze'})">
+                <div class="icon">&#128269;</div>
+                <div class="name">Analyser le Dockerfile</div>
+                <div class="desc">Constats deterministes + diff propose</div>
+            </div>
+            <div class="gen-card" onclick="vscPost({type:'execK8s'})">
+                <div class="icon">&#9784;</div>
+                <div class="name">Contextes Kubernetes</div>
+                <div class="desc">Contexte courant et liste blanche</div>
+            </div>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;margin-top:10px">
+            <input id="execTarget" placeholder="cible de deploiement (ex. local)" style="flex:1" />
+            <button class="btn btn-sm" onclick="execDeploy()">Preparer le deploiement</button>
+            <button class="btn btn-sm" onclick="vscPost({type:'execRefresh'})">Rafraichir</button>
+        </div>
+        <div id="execPlanBox" style="display:none;margin-top:12px;border:1px solid var(--vscode-panel-border);border-radius:8px;padding:10px"></div>
+        <div id="execOut" style="display:none;margin-top:10px;background:var(--vscode-textCodeBlock-background);padding:10px;border-radius:6px;font-family:monospace;font-size:11px;max-height:220px;overflow:auto;white-space:pre-wrap"></div>
+        <div id="execHistoryWrap" style="margin-top:14px">
+            <div class="section-title" style="font-size:11px">Historique des executions</div>
+            <div id="execHistory" style="font-size:11px;color:var(--vscode-descriptionForeground)">aucune execution</div>
+        </div>
+        <div id="execLogBox" style="display:none;margin-top:10px;background:var(--vscode-textCodeBlock-background);padding:10px;border-radius:6px;font-family:monospace;font-size:11px;max-height:240px;overflow:auto;white-space:pre-wrap"></div>
+    </div>
+
     <!-- AI Generate Section -->
     <div class="section">
         <div class="section-title">🤖 Génération IA Personnalisée</div>
@@ -953,6 +1108,143 @@ ${guardSnippet()}
 const vscode = acquireVsCodeApi();
 window.__sudoBackendInit && window.__sudoBackendInit(vscode);
 function vscPost(m) { vscode.postMessage(m); }
+
+// ---- D1 : execution reelle (plan -> approbation -> execution) --------------
+var __plan = null;
+function execShow(text) {
+    var d = document.getElementById('execOut');
+    if (!d) return;
+    d.style.display = 'block';
+    d.textContent = text;
+}
+function execRenderPlan(plan, label) {
+    __plan = plan;
+    var box = document.getElementById('execPlanBox');
+    if (!box) return;
+    while (box.firstChild) box.removeChild(box.firstChild);
+    var titre = document.createElement('div');
+    titre.style.fontWeight = '600';
+    titre.textContent = 'Plan : ' + (label || plan.action) + ' (rien n a encore ete execute)';
+    box.appendChild(titre);
+    var cmd = document.createElement('div');
+    cmd.style.fontFamily = 'monospace';
+    cmd.style.fontSize = '11px';
+    cmd.style.margin = '8px 0';
+    cmd.textContent = plan.command.tool + ' ' + (plan.command.args || []).join(' ');
+    box.appendChild(cmd);
+    var d = document.createElement('div');
+    d.style.fontSize = '11px';
+    d.textContent = (plan.summary || '') +
+        (plan.ports && plan.ports.length ? ' | ports : ' + plan.ports.join(', ') : '') +
+        (plan.volumes && plan.volumes.length ? ' | volumes : ' + plan.volumes.join(', ') : '') +
+        (plan.removes && plan.removes.length ? ' | SUPPRIME : ' + plan.removes.join(', ') : '') +
+        ' | approbation unique, valable jusqu a ' + plan.expires_at;
+    box.appendChild(d);
+    var btn = document.createElement('button');
+    btn.className = 'btn btn-sm';
+    btn.style.marginTop = '8px';
+    btn.textContent = 'Approuver et executer';
+    btn.onclick = function () { vscPost({ type: 'execApprove', plan: __plan }); box.style.display = 'none'; };
+    box.appendChild(btn);
+    var annuler = document.createElement('button');
+    annuler.className = 'btn btn-sm';
+    annuler.style.marginLeft = '8px';
+    annuler.textContent = 'Annuler';
+    annuler.onclick = function () { __plan = null; box.style.display = 'none'; execShow('Operation annulee : rien n a ete execute.'); };
+    box.appendChild(annuler);
+    box.style.display = 'block';
+}
+function execPlanDocker() {
+    var nom = (document.getElementById('projectPath') && document.getElementById('projectPath').textContent) || 'app';
+    var tag = (nom.trim() || 'app').toLowerCase().replace(/[^a-z0-9_.-]+/g, '-').replace(/^[-.]+|[-.]+$/g, '') + ':local';
+    vscPost({ type: 'execPlan', op: 'docker.build', label: 'Construire l image', params: { tag: tag } });
+}
+function execDeploy() {
+    var el = document.getElementById('execTarget');
+    var cible = (el && el.value ? el.value : '').trim();
+    if (!cible) { execShow('Indiquez l identifiant de la cible (declaree dans targets.json).'); return; }
+    vscPost({ type: 'execPlan', op: 'deploy', label: 'Deploiement ' + cible, params: { targetId: cible } });
+}
+function execRead(kind) { vscPost({ type: 'execRead', kind: kind }); }
+
+window.addEventListener('message', function (ev) {
+    var m = ev.data || {};
+    if (m.type === 'execState') {
+        var t = m.tools || {};
+        var noms = Object.keys(t);
+        var d = document.getElementById('execTools');
+        if (d && m.offline) {
+            d.textContent = 'Backend injoignable : execution indisponible. La generation de fichiers ci-dessus fonctionne sans backend.';
+        } else if (d) {
+            d.textContent = noms.length
+                ? 'Outils : ' + noms.map(function (k) {
+                    return k + ' = ' + (t[k].present ? (t[k].version || 'present') : 'absent');
+                }).join(' | ')
+                : 'Aucun outil DevOps detecte.';
+        }
+        var h = document.getElementById('execHistory');
+        if (h) {
+            while (h.firstChild) h.removeChild(h.firstChild);
+            var runs = m.runs || [];
+            if (!runs.length) h.textContent = 'aucune execution';
+            runs.forEach(function (r) {
+                var ligne = document.createElement('div');
+                ligne.style.cursor = 'pointer';
+                ligne.style.margin = '2px 0';
+                ligne.textContent = (r.at || '') + ' - ' + (r.tool || '') + ' ' +
+                    ((r.args || []).join(' ')).slice(0, 80) + ' -> ' +
+                    (r.running ? 'en cours' : (r.ok ? 'OK' : 'ECHEC (' + r.exitCode + ')'));
+                ligne.onclick = function () { vscPost({ type: 'execRunLog', runId: r.id }); };
+                h.appendChild(ligne);
+            });
+        }
+    } else if (m.type === 'execPlan') {
+        execRenderPlan(m.plan, m.label);
+    } else if (m.type === 'execResult') {
+        var r = m.result || {};
+        var lignes = [];
+        lignes.push('Resultat : ' + (r.success ? 'OK' : 'ECHEC') +
+            (r.exitCode !== undefined ? ' (code ' + r.exitCode + ')' : ''));
+        if (r.health) lignes.push('Sante : ' + (r.health.ok ? 'OK' : 'ECHEC'));
+        if (r.rollback) lignes.push('Retour arriere : ' +
+            (r.rollback.executed ? (r.rollback.ok ? 'execute' : 'ECHEC') : 'non defini'));
+        if (r.stdout) lignes.push(String(r.stdout).slice(-2000));
+        if (r.error) lignes.push(r.error);
+        execShow(lignes.join(String.fromCharCode(10)));
+    } else if (m.type === 'execReadResult') {
+        execShow(String(m.text || '').slice(-4000) || '(sortie vide)');
+    } else if (m.type === 'execAnalyze') {
+        var a = m.data || {};
+        var lignes = ['Score Dockerfile : ' + (a.score !== undefined ? a.score : '?') + '/100'];
+        (a.findings || []).forEach(function (f) { lignes.push('- [' + f.severity + '] ' + f.message); });
+        if (a.proposal && a.proposal.diff) lignes.push('', 'Diff propose :', a.proposal.diff);
+        if (a.proposal && a.proposal.refused) lignes.push('', 'Aucune correction : ' + a.proposal.refused);
+        execShow(lignes.join(String.fromCharCode(10)));
+    } else if (m.type === 'execK8s') {
+        var k = m.data || {};
+        var out = ['Contexte courant : ' + (k.current || 'aucun')];
+        (k.contexts || []).forEach(function (c) {
+            out.push('- ' + c.name + (c.allowed ? ' [autorise]' : ' [hors liste blanche]') + (c.production ? ' [PRODUCTION]' : ''));
+        });
+        if (k.note) out.push('', k.note);
+        if (!(k.contexts || []).length && k.error) out.push('', 'kubectl : ' + k.error);
+        execShow(out.join('' + String.fromCharCode(10) + ''));
+    } else if (m.type === 'execLog') {
+        var box = document.getElementById('execLogBox');
+        if (box) {
+            var run = m.run || {};
+            var NL = String.fromCharCode(10);
+            box.style.display = 'block';
+            var parts = ['Run ' + (run.runId || '') + (run.live ? ' (en cours)' : '')];
+            parts.push(run.stdout || '(aucune sortie)');
+            if (run.stderr) parts.push('--- stderr ---' + NL + run.stderr);
+            box.textContent = parts.join(NL);
+        }
+    } else if (m.type === 'execError') {
+        execShow('Erreur : ' + (m.text || 'inconnue'));
+    }
+});
+vscPost({ type: 'execRefresh' });
 
 function generate(type, opts, el) {
     // FIX: event.currentTarget is null in inline onclick — use passed element or event.target

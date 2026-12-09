@@ -150,6 +150,68 @@ const PLATFORM = [
     params: [], feature: 'devops', approbation: 'aucune', edition: 'toutes',
     resultat: 'fichiers de pipeline trouves, taille, nombre d etapes, erreurs de syntaxe YAML',
   },
+  // D1 : DevOps REEL. Ces capacites ne passent pas par le modele : elles
+  // demandent un PLAN au backend (commande exacte, ports, volumes) et le
+  // montrent. L'execution reste un clic d'approbation dans le panneau DevOps
+  // (section "Execution") : le moteur ne lance rien dans le dos de
+  // l'utilisateur. approbation: 'toujours' decrit cette etape obligatoire.
+  {
+    id: 'docker_build', libelle: 'Construire l image Docker du projet',
+    domain: 'devops', tool: 'docker_build', read: 'docker_build',
+    mots: ['construis l image', 'construire l image', 'build docker', 'docker build',
+      'image docker', 'construis l image docker'],
+    phrases: ['construis l image docker', 'build the docker image', 'docker build'],
+    params: [{ nom: 'tag', obligatoire: false }],
+    feature: 'devops', approbation: 'toujours', edition: 'toutes',
+    resultat: 'plan affiche (commande exacte, fichier Dockerfile) ; la construction demarre ' +
+      'apres approbation dans le panneau DevOps, et le journal du run y reste consultable',
+  },
+  {
+    id: 'docker_compose_up', libelle: 'Lancer docker compose',
+    domain: 'devops', tool: 'docker_compose_up', read: 'docker_compose_up',
+    mots: ['lance docker compose', 'docker compose up', 'demarre compose', 'compose up'],
+    phrases: ['lance docker compose', 'docker compose up', 'start docker compose'],
+    params: [{ nom: 'fichier', obligatoire: false }],
+    feature: 'devops', approbation: 'toujours', edition: 'toutes',
+    resultat: 'plan affiche (fichier compose, services) ; execution apres approbation',
+  },
+  {
+    id: 'docker_stop', libelle: 'Arreter les conteneurs',
+    domain: 'devops', tool: 'docker_stop', read: 'docker_stop',
+    mots: ['arrete les conteneurs', 'arreter les conteneurs', 'stop docker', 'arrete le conteneur'],
+    phrases: ['arrete les conteneurs', 'stop the containers', 'docker stop'],
+    params: [{ nom: 'conteneur', obligatoire: true }],
+    feature: 'devops', approbation: 'toujours', edition: 'toutes',
+    resultat: 'plan affiche (conteneur vise) ; arret apres approbation, resultat dans le panneau',
+  },
+  {
+    id: 'docker_logs', libelle: 'Journaux d un conteneur Docker',
+    domain: 'devops', tool: 'docker_logs', read: 'docker_logs',
+    mots: ['logs du conteneur', 'journaux du conteneur', 'docker logs', 'logs des conteneurs'],
+    phrases: ['montre les logs du conteneur <conteneur>', 'docker logs <container>'],
+    params: [{ nom: 'conteneur', obligatoire: true }, { nom: 'lignes', obligatoire: false }],
+    feature: 'devops', approbation: 'aucune', edition: 'toutes',
+    resultat: 'dernieres lignes reelles du conteneur (secrets masques), lues sur la machine',
+  },
+  {
+    id: 'deploy_run', libelle: 'Deployer sur une cible declaree',
+    domain: 'devops', tool: 'deploy_run', read: 'deploy_run',
+    mots: ['deploie sur', 'deployer sur', 'deploiement', 'deploy to'],
+    phrases: ['deploie sur <cible>', 'deploy to <target>'],
+    params: [{ nom: 'cible', obligatoire: true }],
+    feature: 'devops', approbation: 'toujours', edition: 'toutes',
+    resultat: 'plan affiche (cible, commande, controle de sante, retour arriere) ; refus si ' +
+      'net_policy.json ne contient pas deployAllowed:true ; approbation a usage unique exigee',
+  },
+  {
+    id: 'deploy_rollback', libelle: 'Annuler le deploiement (retour arriere)',
+    domain: 'devops', tool: 'deploy_rollback', read: 'deploy_rollback',
+    mots: ['annule le deploiement', 'retour arriere', 'rollback', 'revenir en arriere'],
+    phrases: ['annule le deploiement', 'rollback the deployment'],
+    params: [{ nom: 'cible', obligatoire: true }],
+    feature: 'devops', approbation: 'toujours', edition: 'toutes',
+    resultat: 'plan de retour arriere affiche ; execution apres approbation, resultat journalise',
+  },
   {
     id: 'environment', libelle: 'Environnement de developpement (SDK, outils, versions)',
     domain: 'environment', tool: 'environment_read', read: 'environment_read',
