@@ -14,6 +14,7 @@ const { spawn, execFile } = require('child_process');
 const { resolveInRoot } = require('./boundary');
 const perm = require('./permissions');
 const ckpt = require('./checkpoints');
+const mcpSafety = require('./mcpSafety'); // E4-8 : annulable / non annulable
 const { maskSecrets } = require('./journal');
 const { PLAN_REFUSED } = require('./modes');
 const pmap = require('./projectmap');
@@ -1432,6 +1433,18 @@ async function hSkillLoad(ctx, args) {
     summary: 'skill ' + r.scope + '/' + r.name + ' charge (' + r.text.length + ' caracteres).' };
 }
 
+/** Annotations declarees par le serveur pour un outil (si deja listees). */
+function annotationsDe(ctx, server, tool) {
+  try {
+    const mcpMod = require('./mcp');
+    const clients = (mcpMod._clients instanceof Map) ? mcpMod._clients : new Map();
+    const c = clients.get(String(server));
+    const list = (c && c.tools) || [];
+    const t = list.filter((x) => String((x && x.name) || '') === String(tool))[0];
+    return (t && t.annotations) || {};
+  } catch (_) { return {}; }
+}
+
 async function hMcpCall(ctx, args) {
   const server = String(args.serveur || args.server || '').trim();
   const tool = String(args.outil || args.tool || '').trim();
@@ -1446,16 +1459,43 @@ async function hMcpCall(ctx, args) {
         sessionRules: ctx.sessionRules || new Set(), projectRules: ctx.projectRules || new Set() });
     } catch (_) { return { decision: 'ask' }; }
   };
+  // E4-8 : le moteur classe l appel (lecture / ecriture, dans ou hors projet)
+  // et en tire l annonce d annulation affichee AVANT execution.
+  let clas = null;
+  try { clas = mcpSafety.classer({ server, tool, args: callArgs, root: ctx.root, annotations: annotationsDe(ctx, server, tool) }); }
+  catch (_) { clas = { ecrit: true, portee: 'hors-projet', annulable: 'non', horsProjet: [], raisons: ['classification impossible : ecrivant par precaution'] }; }
+  const ann = mcpSafety.annonce(clas);
+  let photo = null;
+  const avantExecution = async () => {
+    if (!clas.ecrit) return { ok: true };
+    // un seul instantane par tour suffit (l undo pointe sur l etat d avant) ;
+    // on le prend ici, donc AVANT l appel, jamais apres.
+    if (ctx.run && ctx.run.mcpSnapshotOk) return { ok: true };
+    photo = mcpSafety.photographier(ctx);
+    if (photo.ok) {
+      if (ctx.run) ctx.run.mcpSnapshotOk = true;
+      if (ctx.log) {
+        try { ctx.log.info('mcp-snapshot', { session: ctx.sessionId, nom: photo.nom, fichiers: photo.fichiers }, ctx.corr); } catch (_) {}
+      }
+    }
+    return photo;
+  };
   const r = await extMod.callMcp(ctx, server, tool, callArgs,
-    { perm: { check: permCheck }, log: ctx.log, corr: ctx.corr,
+    { perm: { check: permCheck }, log: ctx.log, corr: ctx.corr, meta: mcpSafety.auditMeta(clas),
+      avantExecution: avantExecution,
       preApproved: ctx.preApproved === true || args.preApproved === true });
   if (r.code === 'need-approval') {
     const request = {
       id: 'appr-' + Date.now().toString(36) + '-' + Math.floor(Math.random() * 0xffff).toString(16),
       sessionId: ctx.sessionId, tool: 'mcp_call',
       pattern: { kind: 'mcptool', text: (server + '/' + tool).slice(0, 300) },
-      at: new Date().toISOString(), summary: 'MCP ' + server + ' : ' + tool,
+      at: new Date().toISOString(),
+      summary: 'MCP ' + server + ' : ' + tool + ' - ' + ann.titre,
       diff: null, args: cappedArgs('mcp_call', callArgs), deploy: false,
+      // E4-8 : le detail de ce qui est annulable est joint a la demande,
+      // donc visible AVANT que l utilisateur approuve.
+      portee: clas.portee, annulable: clas.annulable, nonAnnulable: ann.nonAnnulable,
+      horsProjet: clas.horsProjet, annulation: ann,
     };
     return { status: 'need-approval', request };
   }
@@ -1464,8 +1504,13 @@ async function hMcpCall(ctx, args) {
     return { ok: false, code: r.code || 'mcp_error',
       error: 'MCP ' + server + '/' + tool + ' : ' + String(r.error || 'echec').slice(0, 300) };
   }
-  return { ok: true, data: { server, tool, ms: r.ms || 0, text: r.text },
-    summary: 'MCP ' + server + ' : ' + tool + ' -> ' + r.text.length + ' caracteres (' + (r.ms || 0) + ' ms).' };
+  return { ok: true,
+    data: { server, tool, ms: r.ms || 0, text: r.text, portee: clas.portee,
+      annulable: clas.annulable, nonAnnulable: ann.nonAnnulable,
+      instantane: photo && photo.ok ? photo.nom : null },
+    summary: 'MCP ' + server + ' : ' + tool + ' -> ' + r.text.length + ' caracteres ('
+      + (r.ms || 0) + ' ms).' + (clas.ecrit ? (ann.nonAnnulable ? ' NON ANNULABLE hors projet.'
+        : ' Annulable : instantane ' + String((photo && photo.nom) || 'du tour prise avant l appel') + '.') : ' Lecture seule.') };
 }
 
 async function hTask(ctx, args) {
@@ -1953,6 +1998,24 @@ async function executeTool(ctx, toolName, args, opts) {
     }
     if (toolName === 'mkdir') {
       request.diff = '(creation du dossier ' + String(args.dir || '?').slice(0, 200) + ')';
+    }
+    // E4-8 : pour un appel MCP, la demande dit AVANT execution ce qui est
+    // annulable et ce qui ne l est pas (aucune supposition : le moteur classe).
+    if (toolName === 'mcp_call') {
+      try {
+        const clas = mcpSafety.classer({
+          server: args.serveur || args.server, tool: args.outil || args.tool,
+          args: args.arguments || args.args || {}, root: ctx.root,
+          annotations: annotationsDe(ctx, args.serveur || args.server, args.outil || args.tool),
+        });
+        const ann = mcpSafety.annonce(clas);
+        request.summary = request.summary + ' - ' + ann.titre;
+        request.portee = clas.portee;
+        request.annulable = clas.annulable;
+        request.nonAnnulable = ann.nonAnnulable;
+        request.horsProjet = clas.horsProjet;
+        request.annulation = ann;
+      } catch (_) { /* la demande reste valable sans le detail */ }
     }
     if (toolName === 'bash') request.l2 = l2status();
     return { status: 'need-approval', request };

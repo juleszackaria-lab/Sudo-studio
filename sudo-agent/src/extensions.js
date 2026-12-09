@@ -394,6 +394,13 @@ async function callMcp(ctx, server, tool, args, opts) {
   const tname = String(tool || '').trim();
   const callArgs = args && typeof args === 'object' ? args : {};
   const base = { kind: 'mcp', server: srv, tool: tname, session: ctx.sessionId || '' };
+  // E4-8 : ce que l appel peut annuler, et ce qu il ne peut pas, part dans
+  // l audit AVANT l execution (jamais apres coup).
+  if (o.meta && typeof o.meta === 'object') {
+    base.portee = o.meta.portee || 'inconnu';
+    base.annulable = o.meta.annulable || 'inconnu';
+    base.ecrit = o.meta.ecrit === true;
+  }
 
   if (!srv || !tname) {
     audit(home, Object.assign({ ok: false, code: 'bad_args', why: 'serveur ou outil manquant' }, base));
@@ -437,6 +444,24 @@ async function callMcp(ctx, server, tool, args, opts) {
   }
 
   const journal = (m) => { if (o.log) { try { o.log.info('mcp', { session: ctx.sessionId || '', msg: mask(m).slice(0, 300) }, ctx.corr); } catch (_) {} } };
+  // E4-8 : instantane du projet juste AVANT l execution (echec ferme : si
+  // l instantane echoue, l appel n a pas lieu).
+  if (typeof o.avantExecution === 'function') {
+    try {
+      const pre = await o.avantExecution();
+      if (pre && pre.ok === false) {
+        audit(home, Object.assign({ ok: false, code: 'mcp_snapshot_failed' }, base));
+        return { ok: false, code: 'mcp_snapshot_failed',
+          error: 'instantane refuse : ' + mask(String(pre.raison || 'inconnu')).slice(0, 200)
+            + ' . Appel MCP non execute.' };
+      }
+    } catch (e) {
+      audit(home, Object.assign({ ok: false, code: 'mcp_snapshot_failed' }, base));
+      return { ok: false, code: 'mcp_snapshot_failed',
+        error: 'instantane refuse : ' + mask(String((e && e.message) || e)).slice(0, 200)
+          + ' . Appel MCP non execute.' };
+    }
+  }
   let res = null;
   try {
     res = await mcpMod.callTool(home, srv, tname, callArgs, {}, journal);
