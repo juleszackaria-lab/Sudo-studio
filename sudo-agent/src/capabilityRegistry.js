@@ -106,6 +106,97 @@ const CAPABILITIES = [
     handler: 'doHelp', approbation: 'aucune', edition: 'toutes',
     resultat: 'liste francaise generee depuis ce registre',
   },
+  // ---------------------------------------------------------------------
+  // E4-6 : capacites deterministes du PROJET. Le moteur decide (manifeste,
+  // formateur installe, cibles du dernier echec) et execute par le chemin
+  // normal (approbation, journal, verdict, quotas E4-5). Le champ `tool`
+  // designe l'outil REELLEMENT appele : pas de seconde implementation.
+  // ---------------------------------------------------------------------
+  {
+    id: 'run_tests', libelle: 'Lancer les tests du projet',
+    tool: 'run_tests',
+    phrases: ['lance les tests', 'lancer les tests', 'execute les tests', 'fais tourner les tests',
+      'run the tests', 'run tests', 'launch the tests'],
+    params: [], handler: 'tool:run_tests', approbation: 'si_destructif', edition: 'toutes',
+    resultat: 'commande lue dans le manifeste, code de sortie, passes/echoues, cibles en echec',
+  },
+  {
+    id: 'rerun_failed_test', libelle: 'Relancer le dernier test echoue',
+    tool: 'rerun_failed_test',
+    phrases: ['relance le dernier test echoue', 'relance le test echoue', 'relance les tests echoues',
+      'rerun the failed test', 're-run the last failing test', 'run the failed test again'],
+    params: [], handler: 'tool:rerun_failed_test', approbation: 'si_destructif', edition: 'toutes',
+    resultat: 'cibles du dernier echec (registre local) ; refuse si non determinables',
+  },
+  {
+    id: 'format_project', libelle: 'Formater le projet',
+    tool: 'format_project',
+    phrases: ['formate le projet', 'formatte le projet', 'formater le projet', 'format the project',
+      'run the formatter', 'prettier the project'],
+    params: [{ nom: 'apply', obligatoire: false }], handler: 'tool:format_project',
+    approbation: 'si_destructif', edition: 'toutes',
+    resultat: 'formateur DEJA installe seulement (prettier du projet, dart format, black, gofmt) ; ' +
+      'sans formateur : refus explicite, aucune installation',
+  },
+  {
+    id: 'git_status', libelle: 'Etat git du projet',
+    tool: 'git_status',
+    phrases: ['git statut', 'git status', 'etat git', 'ou en est git', 'what is the git status'],
+    params: [], handler: 'tool:git_status', approbation: 'aucune', edition: 'toutes',
+    resultat: 'sortie porcelain de git status (lecture)',
+  },
+  {
+    id: 'git_diff', libelle: 'Diff git du projet',
+    tool: 'git_diff',
+    phrases: ['git diff', 'diff git', 'montre le diff git', 'show the git diff'],
+    params: [{ nom: 'fichier', obligatoire: false }], handler: 'tool:git_diff',
+    approbation: 'aucune', edition: 'toutes',
+    resultat: 'git diff --stat (lecture), fichier optionnel',
+  },
+  {
+    id: 'git_branch', libelle: 'Branche git courante',
+    tool: 'git_branch',
+    phrases: ['git branche', 'git branch', 'quelle branche', 'branche courante', 'current git branch'],
+    params: [], handler: 'tool:git_branch', approbation: 'aucune', edition: 'toutes',
+    resultat: 'nom de la branche courante (lecture)',
+  },
+  {
+    id: 'git_commit', libelle: 'Commit git des fichiers suivis',
+    tool: 'git_commit',
+    phrases: ['git commit', 'commit le projet', 'commit les modifications', 'commit my changes'],
+    params: [{ nom: 'message', obligatoire: true }], handler: 'tool:git_commit',
+    approbation: 'toujours', edition: 'toutes',
+    resultat: 'git add -u puis git commit -m (ECRITURE SOUS APPROBATION) ; sans message : question',
+  },
+  {
+    id: 'search_replace', libelle: 'Chercher et remplacer dans le projet',
+    tool: 'search_replace',
+    phrases: ['cherche et remplace', 'chercher remplacer', 'remplace dans le projet',
+      'search and replace', 'replace in the project'],
+    params: [{ nom: 'motif', obligatoire: true }, { nom: 'remplacement', obligatoire: true }],
+    handler: 'tool:search_replace', approbation: 'toujours', edition: 'toutes',
+    resultat: 'APERCU complet (fichiers, occurrences, extraits) avant toute ecriture ; ' +
+      'ecriture en transaction tout-ou-rien verifiee par hash',
+  },
+  {
+    id: 'dep_add', libelle: 'Ajouter une dependance au manifeste',
+    tool: 'dep_add',
+    phrases: ['ajoute la dependance <paquet>', 'ajouter la dependance <paquet>',
+      'add the dependency <package>', 'add dependency <package>'],
+    params: [{ nom: 'paquet', obligatoire: true }, { nom: 'version', obligatoire: false }],
+    handler: 'tool:dep_add', approbation: 'toujours', edition: 'toutes',
+    resultat: 'manifeste modifie (package.json, pubspec.yaml, requirements.txt), AUCUNE ' +
+      'installation, aucun acces reseau ; sans nom : question',
+  },
+  {
+    id: 'dep_remove', libelle: 'Retirer une dependance du manifeste',
+    tool: 'dep_remove',
+    phrases: ['retire la dependance <paquet>', 'enleve la dependance <paquet>',
+      'remove the dependency <package>', 'remove dependency <package>'],
+    params: [{ nom: 'paquet', obligatoire: true }], handler: 'tool:dep_remove',
+    approbation: 'toujours', edition: 'toutes',
+    resultat: 'manifeste modifie, AUCUNE installation ; dependance absente : refus explicite',
+  },
 ];
 
 

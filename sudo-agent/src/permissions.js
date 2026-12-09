@@ -15,12 +15,17 @@ const crypto = require('crypto');
 // P57-1: les outils de DECOUVERTE d'extensions sont en lecture seule (aucun
 // effet de bord) ; mcp_call et task passent par la validation operateur.
 const READONLY_AUTO = ['read', 'skill', 'list', 'glob', 'grep', 'todo', 'reply', 'done', 'exec_poll', 'gen_report', 'analyze', 'secaudit', 'doctor', 'subagent',
-  'extensions_list', 'extensions_describe', 'skill_load', 'task'];
+  'extensions_list', 'extensions_describe', 'skill_load', 'task',
+  // E4-6 : lectures git : libres (aucune ecriture disque, aucun reseau).
+  'git_status', 'git_diff', 'git_branch'];
 // Mutating tools ask unless a session/project rule matches.
 const MUTATING_ASK = ['write', 'edit', 'patch', 'bash', 'undo', 'mcp', 'delete', 'rename', 'append', 'mkdir', 'exec_start', 'exec_stop', 'gen_start', 'gen_check', 'gen_phase', 'gen_restore', 'mkignore', 'ci', 'sdk',
   // P57-6: un appel MCP demande la validation operateur (les sous-agents,
   // eux, heritent des permissions de leurs propres appels).
-  'mcp_call'];
+  'mcp_call',
+  // E4-6 : capacites du projet qui ECRIVENT ou EXECUTENT demandent l'accord.
+  'run_tests', 'rerun_failed_test', 'format_project', 'git_commit', 'search_replace',
+  'dep_add', 'dep_remove'];
 // P62-D5: copier le projet vers un dossier voisin est une ECRITURE hors du
 // projet ouvert : elle demande toujours une approbation explicite.
 MUTATING_ASK.push('copy_project');

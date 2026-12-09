@@ -72,9 +72,11 @@ check('R5 chaque fichier cite par la section d etat existe vraiment', () => {
   eq(section.length > 500, true, 'section d etat presente (' + section.length + ' caracteres)');
   const chemins = Array.from(section.matchAll(/`([A-Za-z0-9_./-]+\.(?:js|ps1|md))`/g)).map((m) => m[1]);
   eq(chemins.length >= 6, true, 'chemins cites : ' + chemins.length);
-  // un fichier cite peut vivre a la racine ou dans backend/tests/ (suites)
+  // un fichier cite peut vivre a la racine, dans backend/tests/ (suites) ou
+  // dans sudo-agent/src/ (modules du moteur cites par leur nom de fichier).
   const manquants = chemins.filter((p) => !fs.existsSync(path.join(ROOT, p))
-    && !fs.existsSync(path.join(ROOT, 'backend', 'tests', p)));
+    && !fs.existsSync(path.join(ROOT, 'backend', 'tests', p))
+    && !fs.existsSync(path.join(ROOT, 'sudo-agent', 'src', p)));
   eq(manquants, [], 'fichiers cites mais absents du depot');
   return true;
 });

@@ -535,6 +535,26 @@ async function runTurn(opts) {
         hasModel: true,
       });
 
+      // E4-6 : capacites deterministes du PROJET (tests, git, formatage,
+      // chercher-remplacer, dependances). Elles passent par les OUTILS reels :
+      // approbation de l operateur, journal, verdict, quotas E4-5. Aucun appel
+      // modele, et une demande incomplete rend une QUESTION.
+      if (!fr || !fr.handled) {
+        try {
+          const cap2 = require('./capabilities2');
+          const fr2 = await cap2.tenter({
+            prompt: prompt, root: root70, approve: !!opts.approve,
+            executer: (t, a) => executeTool(opts.toolsCtx || {}, t, a, {}),
+          });
+          if (fr2 && fr2.handled) {
+            fr = fr2;
+            jr('info', 'capacite projet reconnue', { intention: fr2.intention || '?', statut: fr2.status || '?' });
+          }
+        } catch (e) {
+          jr('warn', 'capacites projet indisponibles : ' + String((e && e.message) || e).slice(0, 140));
+        }
+      }
+
       // P72 : l intention reconnue, telle qu elle sera ecrite au journal.
       const intention70 = (() => {
         try {
@@ -686,7 +706,13 @@ async function runTurn(opts) {
             'Aucune modification n a ete faite.', 'approval_denied (refus operateur)', run70.calls);
         }
         // Approuve : on execute, puis on VERIFIE sur le disque.
-        const ex = p70fast.executeApproved(fr.hold, { sessionId: sessionId });
+        // E4-6 : les capacites du projet s'executent par l'outil reel, sous la
+        // meme approbation (aucun deuxieme systeme d'accord).
+        const ex = (fr.hold && fr.hold.cap2)
+          ? await require('./capabilities2').executerApprouve(fr.hold, {
+              executer: (t, a) => executeTool(opts.toolsCtx || {}, t, a, { preApproved: true }),
+            })
+          : p70fast.executeApproved(fr.hold, { sessionId: sessionId });
         const calls = callsOfFacts(ex.facts || {});
         if (!calls.length) calls.push({ tool: fr.request.tool, target: fr.request.pattern && fr.request.pattern.text,
           ok: ex.status === 'TERMINE', code: ex.status === 'TERMINE' ? 'ok' : 'echec' });

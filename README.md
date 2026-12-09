@@ -11,11 +11,12 @@ l'inférence tourne sur la machine via le runtime local.
 
 | Affirmation | Valeur vérifiée | Comment la vérifier |
 |---|---|---|
-| Suites de tests exécutées par le compositeur | **107 suites, 0 échec attendu** | `cd backend && npm test` (dernière ligne `TOTAL:`) ; le chiffre du README est tenu par `backend/tests/test-e4-1.js`, qui échoue s'il diverge |
+| Suites de tests exécutées par le compositeur | **108 suites, 0 échec attendu** | `cd backend && npm test` (dernière ligne `TOTAL:`) ; le chiffre du README est tenu par `backend/tests/test-e4-1.js`, qui échoue s'il diverge |
 | Lot H1 (durcissement, audit 7.1-7.9) | fait, 38 contrôles dédiés | `node backend/tests/test-h1-durcissement.js` -> `38 passed` ; rapport `docs/H1-RAPPORT.md` |
 | Lots E1 / E2 / E3 (moteur, agent guidé, recettes) | faits : 76 / 104 / 106 contrôles | `test-e1-1.js` (22), `test-e2-1.js` (37), `test-e3-1.js` (34) et leurs suites soeurs ; rapports `docs/E1-1-RAPPORT.md`, `docs/E2-1-RAPPORT.md`, `docs/E3-1-RAPPORT.md` |
 | Lot D1 (DevOps réel : exécution, plans, Docker, k8s) | fait, 40 contrôles | `node backend/tests/test-d1-devops.js` -> `40 passed` ; rapport `docs/D1-RAPPORT.md` |
 | Recette sur paquet INSTALLÉ (Windows) | existante, exécutée par le workflow 03 sur `windows-latest` ; **non rejouée sur ce poste** | `scripts/agent-final.ps1` (PC) et portail `P46` du packager ; voir `docs/E3-3-RAPPORT.md` |
+| Capacités du projet | moteur seul : tests (commande lue au manifeste), relance du dernier échec, formatage (formateur déjà installé), git statut/diff/branche/commit, chercher-remplacer avec aperçu, dépendances au manifeste (aucune installation) | `backend/tests/test-e4-6.js` ; formulations FR/EN dans `capabilityRegistry.js`, routage `capabilities2.js` |
 | Quotas de session | fichier de données (`sudo-agent/data/quotas.json`, surchargeable) : durée/commande, durée/session, octets écrits, processus enfants ; dépassement = arrêt de l'arbre, statut `ANNULE` + motif nommé | `backend/tests/test-e4-5.js` (boucle infinie, écriture massive, bombe de processus) |
 | Écriture d'une étape | tout-ou-rien : instantané des fichiers visés, registre disque, restauration vérifiée par hash si un bloc sur N échoue | `backend/tests/test-e4-4.js` (échec provoqué au 3e fichier sur 4) |
 | Contrôle de syntaxe avant écriture | compilateur si présent (`node --check`, `py_compile`, `tsc` du projet, `dart analyze`), sinon `structurel` **annoncé comme tel** | `backend/tests/test-e4-3.js` ; sans `node_modules/.bin/tsc` ni `dart`, la colonne « compilateur » n'est jamais affichée |
@@ -91,7 +92,7 @@ python server.enterprise.py --port 6000
 #    Dépendances webview : cd sudo-ai-extension && npm install
 ```
 
-Vérification : `cd backend && npm test` (107 suites statiques),
+Vérification : `cd backend && npm test` (108 suites statiques),
 puis `SUDO_LIVE=1 npm test` quand runtime + backend tournent.
 
 ## Mise à jour hors ligne

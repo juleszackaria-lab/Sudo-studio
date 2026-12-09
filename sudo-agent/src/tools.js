@@ -30,6 +30,7 @@ const genMod = require('./gen');
 const bizMod = require('./biz');
 const platformMod = require('./platform');
 const quotas = require('./quotas'); // E4-5 : quotas de session (fichier de donnees)
+const projectOps = require('./projectOps'); // E4-6 : capacites deterministes du projet
 const PROC_QUOTA_LIBERES = new Set(); // E4-5 : processus deja rendus au quota // P59-A: platform bridge (audit, analyse, devops, doctor, logs...)
 
 const MAX_READ_BYTES = 1024 * 1024;
@@ -1232,6 +1233,16 @@ const TOOLS = {
   append: { description: 'Ajoute du texte a la fin d\'un fichier (cree le fichier si absent).', danger: 'write', mutating: true, pathArg: 'file', defDir: null, handler: hAppend },
   mkdir: { description: 'Cree un dossier (parents inclus, idempotent).', danger: 'write', mutating: true, pathArg: 'dir', defDir: null, handler: hMkdir },
   copy_project: { description: 'Copie tout le projet vers un dossier voisin (meme niveau), sans .git/node_modules/build/dist. Reponse a "nouvelle version du projet dans un dossier different".', danger: 'write', mutating: true, pathArg: null, defDir: null, handler: hCopyProject, outside: true },
+  git_branch: { description: 'Branche git courante du projet (lecture).', danger: 'read', mutating: false, pathArg: 'cwd', defDir: '.', handler: hGitBranch },
+  git_commit: { description: 'Commit git des fichiers SUIVIS (git add -u), message obligatoire, sous approbation.', danger: 'write', mutating: true, pathArg: 'cwd', defDir: '.', handler: hGitCommit },
+  git_diff: { description: 'Diff git du projet (lecture, --stat ; fichier optionnel).', danger: 'read', mutating: false, pathArg: 'cwd', defDir: '.', handler: hGitDiff },
+  git_status: { description: 'Statut git du projet (lecture, porcelain).', danger: 'read', mutating: false, pathArg: 'cwd', defDir: '.', handler: hGitStatus },
+  run_tests: { description: 'Lance les tests du projet avec la commande REELLE lue dans son manifeste.', danger: 'execute', mutating: true, pathArg: 'cwd', defDir: '.', handler: hRunTests },
+  rerun_failed_test: { description: 'Relance UNIQUEMENT le dernier test echoue (registre local ; refuse si la cible n est pas determinable).', danger: 'execute', mutating: true, pathArg: 'cwd', defDir: '.', handler: hRerunFailed },
+  format_project: { description: 'Formate le projet avec le formateur DEJA installe (jamais de telechargement).', danger: 'write', mutating: true, pathArg: 'cwd', defDir: '.', handler: hFormatProject },
+  search_replace: { description: 'Chercher-remplacer dans le projet : apercu complet ; ecriture seulement avec apply=true (transaction tout-ou-rien).', danger: 'write', mutating: true, pathArg: 'cwd', defDir: '.', handler: hSearchReplace },
+  dep_add: { description: 'Ajoute une dependance au MANIFESTE (aucune installation, aucun reseau).', danger: 'write', mutating: true, pathArg: 'cwd', defDir: '.', handler: hDepAdd },
+  dep_remove: { description: 'Retire une dependance du MANIFESTE (aucune installation, aucun reseau).', danger: 'write', mutating: true, pathArg: 'cwd', defDir: '.', handler: hDepRemove },
   reply: { description: 'Reponse finale (termine le tour, sans modification).', danger: 'read', mutating: false, pathArg: null, defDir: null, handler: hReply },
   done: { description: 'Tache terminee (termine le tour, sans modification).', danger: 'read', mutating: false, pathArg: null, defDir: null, handler: hDone },
   // P65-E: delegation deterministe (orchestrateur -> executant -> verificateur).
@@ -1265,6 +1276,12 @@ function toolNames() { return Object.keys(TOOLS); }
 // extensions_list/mcp_call quand un appel explicite arrive... ces outils
 // n'existant plus, il ne les propose simplement pas.
 const EXT_TOOLS = ['extensions_list', 'extensions_describe', 'skill_load', 'mcp_call', 'task'];
+// E4-6 : les capacites deterministes du projet sont executees par le MOTEUR
+// (capabilities2 + chemin normal), pas proposees au modele. Les exclure de la
+// surface par defaut garde le contrat par PROFIL inchange (13 / 30 / 35) et
+// evite qu'un petit modele choisisse "run_tests" a la place du moteur.
+const PROJET_TOOLS = ['run_tests', 'rerun_failed_test', 'format_project', 'git_status',
+  'git_diff', 'git_branch', 'git_commit', 'search_replace', 'dep_add', 'dep_remove'];
 const EXT_MIN_CTX = 8192;
 
 function toOpenAISchema(profile, ctxTokens, opts) {
@@ -1274,7 +1291,8 @@ function toOpenAISchema(profile, ctxTokens, opts) {
   // pre-router picks at most 6 of them for the turn and passes them here.
   const routed = (opts && Array.isArray(opts.platformTools) ? opts.platformTools : [])
     .filter((n) => platformMod.isPlatformTool(n)).slice(0, 6);
-  let names = small ? profiles.profileTools('small') : toolNames().filter((n) => n !== 'todo' && !platformMod.isPlatformTool(n)); // P52: the model never manages todos (registry-only tool).
+  let names = small ? profiles.profileTools('small') : toolNames().filter((n) => n !== 'todo' &&
+    !platformMod.isPlatformTool(n) && PROJET_TOOLS.indexOf(n) === -1); // P52: the model never manages todos (registry-only tool).
   if (!small && Number.isFinite(ctxTokens) && ctxTokens < EXT_MIN_CTX) {
     names = names.filter((n) => EXT_TOOLS.indexOf(n) === -1);
   }
@@ -1596,6 +1614,144 @@ async function executePlatform(ctx, toolName, args, t0) {
   }
   if (!res.ok) return { status: 'error', reason: res.error, code: res.code || 'error', call };
   return { status: 'done', call, data: res.data, summary: res.summary };
+}
+
+
+// ---------------------------------------------------------------------------
+// E4-6 : CAPACITES DETERMINISTES DU PROJET
+//
+// Chacune DECIDE avec le moteur (projectOps) et execute par le chemin normal :
+// approbation, journal, verdict, quotas E4-5, sandbox L1. Aucun de ces outils
+// ne demande au modele quoi faire, ni ne pretend avoir fait ce qu'il n'a pas
+// fait : sans manifeste, sans formateur ou sans cible, il le dit.
+// ---------------------------------------------------------------------------
+
+async function hRunTests(ctx, args, resolved) {
+  const root = ctx.root;
+  const det = projectOps.detecterTests(root);
+  if (!det.ok) return { ok: false, code: 'no_command', error: 'tests : ' + det.raison };
+  const t = args.timeoutMs ? parseInt(args.timeoutMs, 10) : 300000;
+  const r = await hBash(ctx, { command: det.commande, timeoutMs: t, cwd: '.' }, { ok: true, abs: root });
+  const sortie = String((r.data && (r.data.output || r.data.stdout)) || r.summary || '');
+  const an = projectOps.analyserSortieTests(sortie);
+  if (an.echoues) {
+    projectOps.enregistrerDernierEchec(root, { commande: det.commande, cibles: an.cibles,
+      echoues: an.echoues, passes: an.passes });
+  }
+  const resume = 'tests (' + det.origine + ') : ' + (r.ok ? 'OK' : 'ECHEC') +
+    (an.passes !== null ? ', ' + an.passes + ' passe(s)' : '') +
+    (an.echoues !== null ? ', ' + an.echoues + ' echec(s)' : '') +
+    (an.cibles.length ? ' - cibles : ' + an.cibles.slice(0, 5).join(', ') : '') +
+    ' [commande : ' + det.commande + ']';
+  if (!r.ok) return { ok: false, code: r.code || 'tests_failed', error: resume,
+    summary: resume, data: { commande: det.commande, origine: det.origine, analyse: an } };
+  return { ok: true, summary: resume, data: { commande: det.commande, origine: det.origine, analyse: an } };
+}
+
+async function hRerunFailed(ctx, args, resolved) {
+  const root = ctx.root;
+  const c = projectOps.commandeRelanceEchec(root);
+  if (!c.ok) {
+    const d = c.dernier ? ' (dernier echec : ' + String(c.dernier.commande || '?').slice(0, 60) + ')' : '';
+    return { ok: false, code: 'not_determinable', error: 'relance : ' + c.raison + d };
+  }
+  const r = await hBash(ctx, { command: c.commande, timeoutMs: args.timeoutMs ? parseInt(args.timeoutMs, 10) : 300000, cwd: '.' },
+    { ok: true, abs: root });
+  const sortie = String((r.data && (r.data.output || r.data.stdout)) || r.summary || '');
+  const an = projectOps.analyserSortieTests(sortie);
+  if (an.echoues) {
+    projectOps.enregistrerDernierEchec(root, { commande: c.commande, cibles: an.cibles,
+      echoues: an.echoues, passes: an.passes });
+  } else if (r.ok) {
+    projectOps.enregistrerDernierEchec(root, { commande: c.commande, cibles: [], echoues: 0,
+      passes: an.passes, resolu: true });
+  }
+  const resume = 'relance du dernier echec : ' + (r.ok ? 'OK' : 'ECHEC') +
+    ' (' + c.cibles.length + ' cible(s) : ' + c.cibles.slice(0, 4).join(', ') + ')';
+  if (!r.ok) return { ok: false, code: r.code || 'tests_failed', error: resume, summary: resume,
+    data: { commande: c.commande, cibles: c.cibles, analyse: an } };
+  return { ok: true, summary: resume, data: { commande: c.commande, cibles: c.cibles,
+    analyse: an, origine: c.origine } };
+}
+
+async function hFormatProject(ctx, args, resolved) {
+  const root = ctx.root;
+  const det = projectOps.detecterFormateur(root, { verifier: args.apply !== true });
+  if (!det.ok) return { ok: false, code: 'no_formatter', error: 'formatage : ' + det.raison };
+  const r = await hBash(ctx, { command: det.commande, timeoutMs: 180000, cwd: '.' }, { ok: true, abs: root });
+  const resume = 'formatage (' + det.outil + ', ' + det.source + ') : ' +
+    (r.ok ? 'OK' : 'echec') + ' - ' + det.commande;
+  if (!r.ok) return { ok: false, code: r.code || 'format_failed', error: resume, summary: resume,
+    data: { outil: det.outil, commande: det.commande } };
+  return { ok: true, summary: resume, data: { outil: det.outil, source: det.source, commande: det.commande } };
+}
+
+async function hGitStatus(ctx, args, resolved) {
+  return gitRun(ctx, 'status', args);
+}
+async function hGitDiff(ctx, args, resolved) {
+  return gitRun(ctx, 'diff', args);
+}
+async function hGitBranch(ctx, args, resolved) {
+  return gitRun(ctx, 'branch', args);
+}
+async function hGitCommit(ctx, args, resolved) {
+  return gitRun(ctx, 'commit', args);
+}
+
+async function gitRun(ctx, sous, args) {
+  const root = ctx.root;
+  const c = projectOps.commandeGit(root, sous, args || {});
+  if (!c.ok) {
+    return { ok: false, code: c.ambigu ? 'ambiguous' : 'no_git',
+      error: 'git ' + sous + ' : ' + c.raison };
+  }
+  const r = await hBash(ctx, { command: c.commande, timeoutMs: 60000, cwd: '.' }, { ok: true, abs: root });
+  const sortie = String((r.data && (r.data.output || r.data.stdout)) || r.summary || '').slice(0, 4000);
+  const resume = 'git ' + sous + ' : ' + (r.ok ? 'OK' : 'echec') + ' - ' + c.commande;
+  if (!r.ok) return { ok: false, code: r.code || 'git_failed', error: resume + '\n' + sortie.slice(0, 800),
+    summary: resume, data: { commande: c.commande, sortie: sortie } };
+  return { ok: true, summary: resume, data: { commande: c.commande, sortie: sortie,
+    lecture: c.lecture !== false } };
+}
+
+async function hSearchReplace(ctx, args, resolved) {
+  const root = ctx.root;
+  const a = args || {};
+  if (a.apply !== true) {
+    const ap = projectOps.apercuRemplacer(root, a);
+    if (!ap.ok) return { ok: false, code: ap.ambigu ? 'ambiguous' : 'bad_args',
+      error: 'chercher-remplacer : ' + ap.raison };
+    const lignes = ['apercu : ' + ap.total + ' occurrence(s) de "' + ap.motif + '" dans ' +
+      ap.fichiers.length + ' fichier(s) sur ' + ap.examines + ' examine(s)' +
+      (ap.tronque ? ' (liste tronquee)' : '') + ' - AUCUNE ECRITURE.'];
+    for (const f of ap.fichiers.slice(0, 20)) lignes.push('  ' + f.chemin + ' (' + f.occurrences + ') : ' + f.extrait.slice(0, 100));
+    return { ok: true, summary: lignes[0], data: { apercu: ap, ecrit: false }, output: lignes.join('\n') };
+  }
+  const r = projectOps.appliquerRemplacer(root, a);
+  if (!r.ok) return { ok: false, code: r.code === 'quota' ? 'quota' : 'replace_failed',
+    error: 'chercher-remplacer : ' + r.raison, data: r, aborted: r.code === 'quota' };
+  return { ok: true, summary: 'remplacement applique : ' + r.modifies.length + ' fichier(s), ' +
+    r.total + ' occurrence(s), transaction validee', data: r,
+    modified: r.modifies.slice(), created: [] };
+}
+
+async function hDepAdd(ctx, args, resolved) {
+  return depRun(ctx, 'add', args);
+}
+async function hDepRemove(ctx, args, resolved) {
+  return depRun(ctx, 'remove', args);
+}
+
+async function depRun(ctx, action, args) {
+  const r = projectOps.dependance(ctx.root, action, args || {});
+  if (!r.ok) {
+    return { ok: false, code: r.code === 'quota' ? 'quota' : (r.ambigu ? 'ambiguous' : 'dep_failed'),
+      error: 'dependance (' + action + ') : ' + r.raison, aborted: r.code === 'quota' };
+  }
+  return { ok: true, summary: (action === 'add' ? 'dependance ajoutee' : 'dependance retiree') +
+    ' dans ' + r.manifeste + ' : ' + r.paquet + ' (aucune installation, aucun reseau)',
+    data: r, modified: [r.manifeste], created: [] };
 }
 
 async function executeTool(ctx, toolName, args, opts) {
