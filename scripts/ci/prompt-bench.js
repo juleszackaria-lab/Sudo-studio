@@ -69,9 +69,11 @@ function fournisseur(opts) {
     appels.push({ n: i, chemin: chemin, octets: Buffer.byteLength(q, 'utf8'),
       texte: q, ms: Date.now() });
     if (o.delaiMs) await new Promise((r) => setTimeout(r, o.delaiMs));
+    // Contenu CJS : il doit passer le controle de syntaxe aussi bien sous node
+    // 18 (runner CI) que sous node 20, et quel que soit le nom du fichier.
     const contenu = /\.json$/.test(chemin) ? '{ "nom": "stock" }\n'
-      : (/\\.md$/.test(chemin) ? '# Projet\n\nGestion de stock.\n'
-        : '// ' + chemin + '\nexport function principal() { return 1; }\n');
+      : (/\.md$/.test(chemin) ? '# Projet\n\nGestion de stock.\n'
+        : '// ' + chemin + '\nmodule.exports = { principal: function () { return 1; } };\n');
     return { text: 'BLOC FICHIER: ' + chemin + '\n```\n' + contenu + '```\nFIN BLOC' };
   };
   return { chat: chat, appels: appels };
