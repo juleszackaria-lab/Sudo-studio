@@ -38,7 +38,7 @@ workflow, un test, `package.json` ou un document d'exploitation.
 | `check-exe-icon.ps1` | Verifie l'icone embarquee dans l'exe |
 | `agent-bench.js` | Banc de l'agent en CI (faux fournisseur) |
 | `panel-render-test.js`, `test-p56-panel.js`, `test-p57-extensions.js`, `scenario-p5*.js` | Rendus et scenarios de panneaux |
-| `sync-editions.js` | **H1-E** : ecrit/verifie `backend/editions.json` et `sudo-ai-extension/editions.json` depuis `editions.json` |
+| `sync-editions.js` | **H1-E** : ecrit/verifie `backend/editions.json` et `sudo-ai-extension/src/editions.json` depuis `editions.json` |
 | `sync-version.js` | **H1-E** : ecrit/verifie la version dans `installer.iss`, `start.bat`, `src/productVersion.js` depuis `version.json` |
 | `check-deps-blacklist.js` | **H1-A** : echoue si une dependance cloud/analyse revient en production |
 | `build-models-manifest.js`, `gen-model-catalog.js` | Catalogues de modeles |

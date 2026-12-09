@@ -27,7 +27,11 @@ const ROOT = path.resolve(__dirname, '..', '..');
 const SRC = path.join(ROOT, 'editions.json');
 const COPIES = [
   path.join(ROOT, 'backend', 'editions.json'),
-  path.join(ROOT, 'sudo-ai-extension', 'editions.json'),
+  // DANS src/ : c'est le seul dossier que toutes les mises en page livrent
+  // (extension installee, .vsix, banc de rendu). Une copie a la racine de
+  // l'extension manquait dans l'extension "live" du paquet -> activation
+  // impossible. Constate par la fumee du paquet, corrige ici.
+  path.join(ROOT, 'sudo-ai-extension', 'src', 'editions.json'),
 ];
 
 // Comparaison INSENSIBLE aux fins de ligne : sur Windows, git checkout peut

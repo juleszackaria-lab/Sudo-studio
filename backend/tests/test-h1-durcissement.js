@@ -129,6 +129,23 @@ function nonLoopbackIPv4() {
     const r = spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'ci', 'check-deps-blacklist.js')], { encoding: 'utf8' });
     check('A1 la liste noire passe sur le depot', r.status === 0, (r.stdout || '').trim().slice(0, 160));
 
+    // La fumee du paquet a trouve le vrai piege : dans l'extension "live" du
+    // paquet, seuls extension.js, package.json et src/ sont copies. La table
+    // des editions doit donc vivre DANS src/. On simule cette mise en page.
+    {
+      const live = fs.mkdtempSync(path.join(os.tmpdir(), 'h1live-'));
+      const dest = path.join(live, 'sudo-ai');
+      fs.mkdirSync(dest, { recursive: true });
+      fs.copyFileSync(path.join(ROOT, 'sudo-ai-extension', 'extension.js'), path.join(dest, 'extension.js'));
+      fs.copyFileSync(path.join(ROOT, 'sudo-ai-extension', 'package.json'), path.join(dest, 'package.json'));
+      fs.cpSync(path.join(ROOT, 'sudo-ai-extension', 'src'), path.join(dest, 'src'), { recursive: true });
+      let loaded = null;
+      try { loaded = require(path.join(dest, 'src', 'license', 'license.js')); } catch (e) { loaded = null; }
+      check('E9 la table des editions est livree DANS src/ (mise en page extension live)',
+        !!(loaded && loaded.EDITIONS && loaded.EDITIONS.enterprise),
+        loaded ? 'ok' : 'require impossible dans la mise en page live');
+    }
+
     const pkg = JSON.parse(fs.readFileSync(path.join(BACKEND, 'package.json'), 'utf8'));
     const deps = Object.keys(pkg.dependencies || {});
     check('A2 firebase-admin absent des dependances du backend', deps.indexOf('firebase-admin') === -1, deps.join(','));
@@ -279,14 +296,15 @@ function nonLoopbackIPv4() {
 
     const src = JSON.parse(fs.readFileSync(path.join(ROOT, 'editions.json'), 'utf8'));
     const be = JSON.parse(fs.readFileSync(path.join(BACKEND, 'editions.json'), 'utf8'));
-    const ex = JSON.parse(fs.readFileSync(path.join(ROOT, 'sudo-ai-extension', 'editions.json'), 'utf8'));
+    const ex = JSON.parse(fs.readFileSync(path.join(ROOT, 'sudo-ai-extension', 'src', 'editions.json'), 'utf8'));
     check('E3 backend et extension lisent la MEME table',
       JSON.stringify(src.editions) === JSON.stringify(be.editions) && JSON.stringify(src.editions) === JSON.stringify(ex.editions));
 
     const beLic = fs.readFileSync(path.join(BACKEND, 'src', 'license', 'license.js'), 'utf8');
     const exLic = fs.readFileSync(path.join(ROOT, 'sudo-ai-extension', 'src', 'license', 'license.js'), 'utf8');
     check('E4 les deux license.js chargent editions.json (plus de table en dur)',
-      /require\('\.\.\/\.\.\/editions\.json'\)/.test(beLic) && /require\('\.\.\/\.\.\/editions\.json'\)/.test(exLic));
+      /editions\.json/.test(beLic) && /editions\.json/.test(exLic) &&
+      !/community:\s*\{\s*label:/.test(beLic) && !/community:\s*\{\s*label:/.test(exLic));
 
     const pkg = JSON.parse(fs.readFileSync(path.join(BACKEND, 'package.json'), 'utf8'));
     check('E5 backend/package.json porte une section pkg avec les assets editions/version',

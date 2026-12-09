@@ -22,12 +22,17 @@ const PRODUCT_PUBLIC_KEY_SPKI_B64 = 'MCowBQYDK2VwAyEAqR6ezt6JBUscnvGKSfqEiD752u/
 // du depot) est la source unique ; sudo-ai-extension/editions.json en est la
 // copie generee par scripts/ci/sync-editions.js et livree dans le .vsix.
 const EDITIONS_DB = (() => {
+    // La copie vit DANS src/ : elle est donc livree avec le code, quelle que
+    // soit la mise en page (extension installee, .vsix, banc de rendu, paquet).
     const candidates = [
-        require('../../editions.json'),           // developpement et pkg (asset)
-        require('../../../editions.json'),        // racine du depot
+        () => require('../editions.json'),        // src/editions.json (genere)
+        () => require('../../editions.json'),     // repli : racine de l'extension
     ];
-    for (const db of candidates) { if (db && db.editions) return db; }
-    throw new Error('editions.json introuvable : la table des editions est obligatoire');
+    for (const load of candidates) {
+        try { const db = load(); if (db && db.editions) return db; } catch (_) { /* candidat suivant */ }
+    }
+    throw new Error('editions.json introuvable (attendu dans sudo-ai-extension/src/) : ' +
+        'la table des editions est obligatoire ; lancer node scripts/ci/sync-editions.js');
 })();
 const EDITIONS = EDITIONS_DB.editions;
 const EDITION_ORDER = EDITIONS_DB.order || Object.keys(EDITIONS);
