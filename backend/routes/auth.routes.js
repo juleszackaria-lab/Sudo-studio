@@ -73,7 +73,9 @@ router.get('/api/auth/status', (req, res) => {
     first_launch: first,
     accounts: db.users.length,
     devTokenAvailable: false,
-    insecure_dev_bypass: process.env.SUDO_ALLOW_INSECURE_AUTH === '1' && process.env.NODE_ENV !== 'production',
+    // H1-B : deux noms acceptes, un seul comportement (avertissement au demarrage).
+    insecure_dev_bypass: process.env.SUDO_DEV_NO_AUTH === '1' || process.env.SUDO_ALLOW_INSECURE_AUTH === '1',
+    listen_host: process.env.SUDO_BACKEND_HOST || '127.0.0.1',
     local_token_auth: true,
     password_min_length: MIN_PASSWORD,
     endpoints: {
@@ -142,6 +144,14 @@ router.post('/api/auth/login', async (req, res) => {
       logger.warn('login refuse', { username: username.slice(0, 40) });
       return res.status(401).json({ success: false, error: 'identifiant ou mot de passe incorrect' });
     }
+    // H1-C : l'ancien mot de passe publie des versions anterieures ne connecte
+    // jamais ; il ne sert qu'a changer le mot de passe.
+    if (password === 'admin123') {
+      logger.warn('login refuse (mot de passe par defaut publie)', { username: username.slice(0, 40) });
+      return res.status(403).json({ success: false, code: 'must_change_password',
+        error: 'mot de passe par defaut publie : changement obligatoire',
+        hint: 'POST /change-password' });
+    }
     const token = generateDevToken(user.username);
     logger.info('login ok', { username: user.username });
     return res.json({ success: true, token, user: { username: user.username, role: user.role || 'admin' } });
@@ -175,6 +185,28 @@ router.post('/api/auth/verify', (req, res) => {
   }
 });
 
+/**
+ * H1-C : compte administrateur d'amorcage, pour les tests et l'installation
+ * automatisee. Honore UNIQUEMENT a la creation initiale (aucun compte) :
+ * ensuite la variable est ignoree et le journal le dit.
+ */
+async function ensureBootstrapAdmin() {
+  const pw = String(process.env.SUDO_BOOTSTRAP_ADMIN_PASSWORD || '');
+  if (!pw) return { created: false, reason: 'variable absente' };
+  const db = readAccounts();
+  if (db.users.length > 0) return { created: false, reason: 'un compte existe deja' };
+  const pb = passwordProblem(pw);
+  if (pb) return { created: false, reason: pb };
+  const hash = await bcrypt.hash(pw, 10);
+  const username = String(process.env.SUDO_BOOTSTRAP_ADMIN_USER || 'admin').trim() || 'admin';
+  writeAccounts({ users: [{ username, hash, role: 'admin', created: new Date().toISOString(), bootstrap: true }] });
+  logger.warn('compte administrateur cree par SUDO_BOOTSTRAP_ADMIN_PASSWORD (amorcage) : ' + username);
+  return { created: true, username };
+}
+
 module.exports = router;
 module.exports.accountsPath = accountsPath;
+module.exports.readAccounts = readAccounts;
+module.exports.writeAccounts = writeAccounts;
+module.exports.ensureBootstrapAdmin = ensureBootstrapAdmin;
 module.exports.MIN_PASSWORD = MIN_PASSWORD;

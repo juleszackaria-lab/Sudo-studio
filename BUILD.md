@@ -34,8 +34,13 @@ npm install            # axios + marked (webviews)
 # puis F5 dans VSCodium, ou : npx vsce package  → .vsix
 ```
 
-Premier compte : `admin` / `admin123` (créé au 1er démarrage du
-backend, hash bcrypt dans `data/enterprise.json`). **À changer.**
+Premier compte : **aucun compte n'est livré**. Le premier démarrage du
+backend annonce `first_launch` et permet de créer le compte administrateur
+(`POST /api/auth/register`, mot de passe >= 10 caractères, hash bcrypt dans
+`%LOCALAPPDATA%\SudoStudio\backend\accounts.json`, 0600). L'ancien couple
+`admin` / `admin123` des versions antérieures est refusé (H1-C). Pour les
+tests et l'installation automatisée : `SUDO_BOOTSTRAP_ADMIN_PASSWORD`
+(honoré uniquement à la création initiale).
 
 ## B. Chaîne packaging (CI Windows, procédure lue)
 

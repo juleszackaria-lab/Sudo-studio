@@ -16,10 +16,14 @@ const JWT_SECRET = process.env.JWT_SECRET || installSecret.secret();
 const TOKEN_EXPIRY = '12h';
 
 // Le contournement "pas de jeton" n'existe QUE si on le demande explicitement
-// (tests automatises). Le produit ne le pose jamais : start.bat met
-// NODE_ENV=production, donc verifyToken exige un jeton.
+// (tests automatises). Le produit ne le pose jamais.
+// H1-B (audit 7.4) : le nom officiel est SUDO_DEV_NO_AUTH=1 ; l'ancien nom
+// SUDO_ALLOW_INSECURE_AUTH=1 reste accepte pour ne pas casser les bancs
+// existants. Il est IGNORE si NODE_ENV=production (defense en profondeur) et
+// le serveur refuse le mode reseau quand il est arme.
 function insecureDevAuth() {
-  return process.env.SUDO_ALLOW_INSECURE_AUTH === '1' && process.env.NODE_ENV !== 'production';
+  const armed = process.env.SUDO_DEV_NO_AUTH === '1' || process.env.SUDO_ALLOW_INSECURE_AUTH === '1';
+  return armed && process.env.NODE_ENV !== 'production';
 }
 
 /**

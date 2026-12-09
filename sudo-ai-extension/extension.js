@@ -1873,7 +1873,11 @@ async function resetLayout() {
 }
 
 function showBuildInfo() {
-    let text = 'Sudo Studio (dev - no build-manifest.json)';
+    // H1-E3 : version produit unique (generee depuis version.json).
+    let pv = { PRODUCT_NAME: 'Sudo Studio', PRODUCT_VERSION: '0.0.0-dev', PRODUCT_CHANNEL: 'dev' };
+    try { pv = require('./src/productVersion'); } catch (_) {}
+    let text = pv.PRODUCT_NAME + ' ' + pv.PRODUCT_VERSION + ' (' + pv.PRODUCT_CHANNEL +
+        ') - developpement, aucun build-manifest.json';
     try {
         // P35(c): the live extension may live outside the install root
         // (%LOCALAPPDATA%\SudoStudio\extensions\sudo-ai). Prefer the app
@@ -1950,6 +1954,9 @@ async function exportDiagnostics() {
         try { if (backend && backend.getRuntimeStatus) runtimeState = await backend.getRuntimeStatus().catch(() => null); } catch (_) {}
         const out = diag.exportDiagnosticsZip({
             getExtensionVersion: () => { try { return require('./package.json').version; } catch (_) { return 'unknown'; } },
+            // H1-E3 : version PRODUIT (version.json), distincte de la version du
+            // composant extension. Les deux apparaissent dans le diagnostic.
+            getProductVersion: () => { try { const pv = require('./src/productVersion'); return pv.PRODUCT_VERSION + ' (' + pv.PRODUCT_CHANNEL + ')'; } catch (_) { return 'unknown'; } },
             // P73-D : manifeste de build du PAQUET (SHA des trois composants).
             // Lu a cote de l'extension installee, jamais invente : absent = found:false.
             getBuildManifest: () => {
@@ -1969,6 +1976,7 @@ async function exportDiagnostics() {
             },
             getBackendInfo: () => backendInfo,
             getRuntimeState: () => runtimeState,
+            getProductVersion: () => { try { return require('./src/productVersion').PRODUCT_VERSION; } catch (_) { return 'unknown'; } },
             getConfig: () => {
                 const cfg = {};
                 try {

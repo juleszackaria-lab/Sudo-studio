@@ -5,6 +5,8 @@
 ; ============================================================
 
 #define MyAppName         "Sudo Studio"
+; H1-E3 : la version vient de version.json (racine), recopiee ici par
+; scripts/ci/sync-version.js. Ne pas editer a la main.
 #define MyAppVersion      "5.0.0"
 #define MyAppPublisher    "Sudo Studio"
 #define MyAppURL          "https://sudostudio.app"

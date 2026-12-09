@@ -18,13 +18,19 @@ const path = require('path');
 // Issued by license-keygen (packaging repo); the private key is NOT here.
 const PRODUCT_PUBLIC_KEY_SPKI_B64 = 'MCowBQYDK2VwAyEAqR6ezt6JBUscnvGKSfqEiD752u//qm8bB7eKLYtQQLw=';
 
-const EDITIONS = {
-    community: { label: 'Community', features: ['chat', 'doctor', 'sdk'] },
-    team: { label: 'Team', features: ['chat', 'doctor', 'sdk', 'devops', 'environment', 'agent'] },
-    enterprise: { label: 'Enterprise', features: ['chat', 'doctor', 'sdk', 'devops', 'environment',
-        'agent', 'security', 'duplication', 'central', 'cicd', 'license'] },
-};
-const EDITION_ORDER = ['community', 'team', 'enterprise'];
+// H1-E (audit 7.1) : la table n'est plus ecrite ici. `editions.json` (racine
+// du depot) est la source unique ; backend/editions.json en est la copie
+// generee par scripts/ci/sync-editions.js et embarquee dans backend.exe.
+const EDITIONS_DB = (() => {
+    const candidates = [
+        require('../../editions.json'),           // developpement et pkg (asset)
+        require('../../../editions.json'),        // racine du depot
+    ];
+    for (const db of candidates) { if (db && db.editions) return db; }
+    throw new Error('editions.json introuvable : la table des editions est obligatoire');
+})();
+const EDITIONS = EDITIONS_DB.editions;
+const EDITION_ORDER = EDITIONS_DB.order || Object.keys(EDITIONS);
 const ROLLBACK_SKEW_MS = 5 * 60 * 1000;
 const MAX_KEY_LEN = 4096;
 

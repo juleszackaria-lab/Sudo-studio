@@ -60,18 +60,15 @@ const adapter = new FileSync(dbPath)
 const db = low(adapter)
 db.defaults({ users: [], sessions: [] }).write()
 
-const admin = db.get('users')
-  .find({ username: 'admin' }).value()
-if (!admin) {
-  const hash = bcryptjs.hashSync('admin123', 10)
-  db.get('users').push({
-    id: 1,
-    username: 'admin',
-    password: hash,
-    role: 'admin',
-    createdAt: new Date().toISOString()
-  }).write()
-}
+// H1-C (audit 7.5) : plus AUCUN compte livre.
+// Avant : ce module creait au premier demarrage un compte `admin` dont le mot
+// de passe etait le hash de `admin123`, et routes/admin.routes.js le validait
+// (POST /login) en signant un jeton avec un secret code en dur. Le produit
+// annoncait pourtant "aucun compte par defaut" depuis P74 : il y avait deux
+// piles d'authentification, et la plus ancienne livrait le compte.
+// Desormais : la base demarre vide. Les comptes viennent de
+// /api/auth/register (accounts.json, P74) ou de /api/admin/users (admin
+// authentifie). Voir docs/H1-DURCISSEMENT.md.
 
 console.log('[user.model] lowdb OK — ZERO sql.js')
 
@@ -82,6 +79,8 @@ async function initDB() {
 
 module.exports = {
   initDB,
+  dbPath,
+  allUsersSync: () => db.get('users').value() || [],
   findByUsername: (username) => {
     return db.get('users')
       .find({ username }).value() || null

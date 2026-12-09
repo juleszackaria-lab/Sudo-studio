@@ -30,6 +30,9 @@ set "SUDO_STUDIO_ROOT=%ROOT%"
 :: acceptait des appels sans jeton et delivrait un jeton sans identifiants.
 set "NODE_ENV=production"
 set "SUDO_PRODUCT=1"
+:: H1-E3 : version produit, recopiee depuis version.json par
+:: scripts/ci/sync-version.js (ne pas editer a la main).
+set "SUDO_VERSION=5.0.0"
 set "BACKEND_PORT=5000"
 set "RUNTIME_PORT=6000"
 set "EXT=%ROOT%extensions\sudo-ai"

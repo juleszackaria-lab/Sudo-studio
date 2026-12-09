@@ -1,0 +1,7 @@
+{
+  "schema": 1,
+  "_comment": "SOURCE UNIQUE de la version produit (H1-E3, audit 7.1). Modifier CE fichier, puis 'node scripts/ci/sync-version.js'. La CI echoue si installer.iss, start.bat ou sudo-ai-extension/src/productVersion.js divergent.",
+  "product": "Sudo Studio",
+  "version": "5.0.0",
+  "channel": "stable"
+}

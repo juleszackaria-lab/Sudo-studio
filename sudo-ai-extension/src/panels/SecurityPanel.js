@@ -54,6 +54,13 @@ const ENTROPY_SKIP_FILES = new Set(['package-lock.json', 'yarn.lock', 'pnpm-lock
 const MAX_SCAN_BYTES = 1024 * 1024;
 const MAX_ENTROPY_LINE = 2000;
 
+/** H1-D : etat honnete de la base d'avis, sans cle de production. */
+function advisoryState() {
+    const reason = advisorySig.importDisabledReason();
+    if (!reason) return { disabled: false, label: 'Base d avis signee : active (cle publique embarquee)' };
+    return { disabled: true, label: 'Mise a jour de la base d avis : non activee (cle de signature non configuree)' };
+}
+
 class SecurityPanel {
     static currentPanel = undefined;
 
@@ -637,7 +644,13 @@ class SecurityPanel {
     }
 
     // ── WebView HTML ─────────────────────────────────────────────────────────
+    /** H1-D (audit 7.6) : etat HONNETE de la base d'avis, sans cle de prod. */
+    _advisoryState() { return advisoryState(); }
+
     _buildHtml() {
+        // Fonction de MODULE : _buildHtml est aussi appele hors instance dans
+        // les tests de rendu (pas de `this`). Ne jamais dependre de `this` ici.
+        const adv = advisoryState();
         return `<!DOCTYPE html>
 <html>
 <head>
@@ -686,7 +699,8 @@ ${guardSnippet()}
   <button class="btn" onclick="exportSecrets()">Export secrets (JSON)</button>
   <button class="btn" onclick="exportReport()">Export report (JSON)</button>
   <button class="btn" onclick="exportReportHtml()">Export report (HTML)</button>
-  <button class="btn" onclick="importDb()">Importer une base d\'avis</button>
+  <button class="btn" id="importDbBtn" onclick="importDb()"${adv.disabled ? ' disabled title="Import desactive : aucune cle de signature configuree"' : ''}>Importer une base d\'avis</button>
+  <span id="advisoryState" style="font-size:12px;color:${adv.disabled ? '#c8a44a' : 'var(--muted)'};margin-left:8px;">${adv.label}</span>
   <button class="btn" onclick="measureCoverage()" id="coverageBtn">Measure coverage</button>
 </div>
 <div id="coverage"></div>

@@ -146,11 +146,24 @@ if ($LASTEXITCODE -ne 0) { Deny 'exe icon gate failed (see [EXE-ICON] lines abov
 function Sha-Of([string]$rel) {
     return (Get-FileHash (Join-Path $BuildDir $rel) -Algorithm SHA256).Hash.ToLower()
 }
+# H1-E3 : la version vient de version.json (source unique, a la racine du
+# depot Sudo-studio). Repli sur installer.iss pour une arborescence ancienne.
 $issVer = '5.0.0'
+$verSource = 'defaut code'
 try {
-    $m = Select-String -Path (Join-Path $SourceDir 'installer.iss') -Pattern '#define MyAppVersion\s+"([^"]+)"'
-    if ($m) { $issVer = $m.Matches[0].Groups[1].Value }
+    $vj = Join-Path $SourceDir 'version.json'
+    if (Test-Path $vj) {
+        $vjObj = Get-Content $vj -Raw | ConvertFrom-Json
+        if ($vjObj.version) { $issVer = [string]$vjObj.version; $verSource = 'version.json' }
+    }
 } catch {}
+if ($verSource -ne 'version.json') {
+    try {
+        $m = Select-String -Path (Join-Path $SourceDir 'installer.iss') -Pattern '#define MyAppVersion\s+"([^"]+)"'
+        if ($m) { $issVer = $m.Matches[0].Groups[1].Value; $verSource = 'installer.iss (repli)' }
+    } catch {}
+}
+Write-Host ("[MANIFEST] version {0} (source: {1})" -f $issVer, $verSource)
 $packDate = (Get-Date).ToUniversalTime().ToString('o')
 # E1-3 : date de BUILD distincte de l en-tete de version (lisible telle quelle).
 $buildAt = $packDate

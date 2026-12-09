@@ -248,6 +248,31 @@ initDB()
 // STEP 5 — MOUNT ROUTES
 // ================================================================
 earlyLog('Mounting routes...');
+// H1-C (audit 7.5) : amorcage optionnel du compte administrateur, puis
+// controle de l'ancien compte par defaut. Les deux etaient absents : le
+// produit livrait un compte (models/user.model.js) sans jamais le dire.
+try {
+  if (authRoutes && typeof authRoutes.ensureBootstrapAdmin === 'function') {
+    authRoutes.ensureBootstrapAdmin().then((r) => {
+      if (r && r.created) earlyLog('[AUTH] compte administrateur d amorcage cree : ' + r.username);
+      else if (r && process.env.SUDO_BOOTSTRAP_ADMIN_PASSWORD) earlyLog('[AUTH] amorcage ignore : ' + r.reason);
+    }).catch((e) => earlyLog('WARNING amorcage admin : ' + e.message));
+  }
+} catch (e) { earlyLog('WARNING amorcage admin : ' + e.message); }
+// H1-B (trouve en lancant le produit par son vrai chemin) : le jeton local de
+// l'installation n'etait cree qu'a la PREMIERE requete portant un en-tete
+// Authorization. L'extension, elle, lit le fichier au demarrage : au tout
+// premier lancement elle ne trouvait rien, echouait, puis reussissait au
+// deuxieme essai. Le jeton est donc ecrit MAINTENANT, avant d'ecouter.
+try {
+  const installSecret = require('./utils/installSecret');
+  installSecret.localToken();
+  earlyLog('[AUTH] jeton local de l installation pret : ' + installSecret.tokenPath());
+} catch (e) { earlyLog('WARNING jeton local : ' + e.message); }
+try {
+  require('./utils/legacyAdmin').warnAndForceChange();
+} catch (e) { earlyLog('WARNING controle ancien compte par defaut : ' + e.message); }
+
 app.use('/', authRoutes);
 app.use('/', adminRoutes);
 app.use('/', emulatorRoutes);
@@ -311,11 +336,80 @@ app.use((err, req, res, next) => {
 // ================================================================
 const PORT = process.env.PORT || 5000;
 
+// ================================================================
+// H1-B (audit 7.4) : ECOUTE LOCALE PAR DEFAUT, RESEAU SUR DEMANDE
+// ================================================================
+// Avant : le backend ecoutait '0.0.0.0' sans le dire. Sur un poste connecte
+// a un reseau (bureau, cafe, hotel), l'API etait joignable depuis les autres
+// machines, avec pour seule protection un jeton.
+// Apres : 127.0.0.1 par defaut. Le mode reseau (equipe) demande une option
+// EXPLICITE (SUDO_BACKEND_HOST=0.0.0.0) et il est REFUSE si l'installation
+// n'a pas de compte, si le compte par defaut d'une ancienne version est
+// encore actif, ou si le contournement d'authentification de developpement
+// est arme : un serveur d'equipe ne s'ouvre pas sans authentification.
+const LOOPBACK = new Set(['127.0.0.1', 'localhost', '::1']);
+const LISTEN_HOST = String(process.env.SUDO_BACKEND_HOST || '127.0.0.1').trim() || '127.0.0.1';
+const NETWORK_MODE = !LOOPBACK.has(LISTEN_HOST.toLowerCase());
+
+function authState() {
+  // Lu a chaque demarrage, jamais mis en cache : un compte cree apres coup
+  // autorise le mode reseau au redemarrage suivant.
+  try {
+    const installSecret = require('./utils/installSecret');
+    const fs2 = require('fs');
+    const path2 = require('path');
+    const file = path2.join(installSecret.dirOf(), 'accounts.json');
+    const db = JSON.parse(fs2.readFileSync(file, 'utf8'));
+    const users = Array.isArray(db.users) ? db.users : [];
+    return { accounts: users.length, file };
+  } catch (_) { return { accounts: 0, file: '' }; }
+}
+
+function devNoAuthArmed() {
+  return process.env.SUDO_DEV_NO_AUTH === '1' || process.env.SUDO_ALLOW_INSECURE_AUTH === '1';
+}
+
+function refuseNetworkMode(reason) {
+  earlyLog('FATAL H1-B : ecoute reseau refusee (' + reason + ').');
+  earlyLog('  Le backend ne demarre PAS sur ' + LISTEN_HOST + '.');
+  earlyLog('  Pour un poste seul : ne posez pas SUDO_BACKEND_HOST (defaut 127.0.0.1).');
+  earlyLog('  Pour un serveur d equipe : creez le compte administrateur (/api/auth/register),');
+  earlyLog('  puis relancez avec SUDO_BACKEND_HOST=0.0.0.0 et SUDO_DEV_NO_AUTH absent.');
+  process.exit(2);
+}
+
+function checkListenPolicy() {
+  const dev = devNoAuthArmed();
+  if (dev) {
+    const banner = [
+      '',
+      '============================================================',
+      ' AVERTISSEMENT : AUTHENTIFICATION DE DEVELOPPEMENT DESACTIVEE',
+      ' SUDO_DEV_NO_AUTH=1 (ou l ancien nom SUDO_ALLOW_INSECURE_AUTH=1).',
+      ' N importe quel programme local peut appeler cette API.',
+      ' Ne jamais lancer le produit ainsi. Retirez la variable.',
+      '============================================================',
+      '',
+    ].join('\n');
+    earlyLog(banner);
+    try { logger.warn('AUTH DE DEVELOPPEMENT : aucun jeton exige (SUDO_DEV_NO_AUTH=1)'); } catch (_) {}
+  }
+  if (!NETWORK_MODE) return;
+  if (dev) refuseNetworkMode('SUDO_DEV_NO_AUTH=1 arme');
+  const st = authState();
+  if (st.accounts < 1) refuseNetworkMode('aucun compte administrateur sur cette installation');
+  const legacy = require('./utils/legacyAdmin');
+  const v = legacy.inspect();
+  if (v && v.legacyDefault) refuseNetworkMode('le compte admin par defaut d une ancienne version est encore actif');
+}
+
 function startServer(port) {
-  earlyLog('Starting server on port ' + port + '...');
-  server.listen(port, '0.0.0.0', () => {
-    earlyLog('=== SERVER LISTENING on port ' + port + ' ===');
-    earlyLog('Health: http://localhost:' + port + '/api/system/health');
+  checkListenPolicy();
+  earlyLog('Starting server on port ' + port + ' (' + LISTEN_HOST + (NETWORK_MODE ? ', MODE RESEAU' : ', local seulement') + ')...');
+  server.listen(port, LISTEN_HOST, () => {
+    earlyLog('=== SERVER LISTENING on ' + LISTEN_HOST + ':' + port + ' ===');
+    earlyLog('Health: http://' + (LISTEN_HOST === '0.0.0.0' ? 'localhost' : LISTEN_HOST) + ':' + port + '/api/system/health');
+    if (NETWORK_MODE) earlyLog('MODE RESEAU : ' + LISTEN_HOST + ' - accessible depuis les autres machines. Authentification exigee.');
   }).on('error', (err) => {
     if (err.code === 'EADDRINUSE') {
       earlyLog('Port ' + port + ' in use, trying ' + (port + 1));

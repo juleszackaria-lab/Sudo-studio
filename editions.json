@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "_comment": "SOURCE UNIQUE des editions (H1-E, audit 7.1). Modifier CE fichier, puis 'node scripts/ci/sync-editions.js'. Les copies backend/editions.json et sudo-ai-extension/editions.json sont generees ; la CI echoue si elles divergent. Le packager verifie que la table du keygen est identique.",
+  "order": ["community", "team", "enterprise"],
+  "editions": {
+    "community": {
+      "label": "Community",
+      "features": ["chat", "doctor", "sdk"]
+    },
+    "team": {
+      "label": "Team",
+      "features": ["chat", "doctor", "sdk", "devops", "environment", "agent"]
+    },
+    "enterprise": {
+      "label": "Enterprise",
+      "features": ["chat", "doctor", "sdk", "devops", "environment", "agent", "security", "duplication", "central", "cicd", "license"]
+    }
+  }
+}

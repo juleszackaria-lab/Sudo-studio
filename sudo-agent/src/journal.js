@@ -236,6 +236,24 @@ function gatherSessionInfo(opts) {
     info.fastpath = (brut === undefined || brut === '') ? 'defaut' : String(brut);
     info.fastpathSource = (brut === undefined || brut === '') ? 'produit' : 'env';
   } catch (_) { info.fastpath = '?'; info.fastpathSource = '?'; info.fastpathCoupe = false; }
+  // H1-E3 : version PRODUIT unique. Trois sources, dans cet ordre :
+  //   1. SUDO_VERSION (pose par start.bat, donc par la version livree) ;
+  //   2. version.json a cote de l'agent (developpement) ;
+  //   3. la version du manifeste de build (deja lue ci-dessus).
+  try {
+    let v = String(process.env.SUDO_VERSION || '').trim();
+    if (!v) {
+      try {
+        const p = require('path');
+        const f = require('fs');
+        const cands = [p.join(__dirname, '..', '..', 'version.json'), p.join(__dirname, '..', 'version.json')];
+        for (const c of cands) { try { const j = JSON.parse(f.readFileSync(c, 'utf8')); if (j && j.version) { v = String(j.version); break; } } catch (_) {} }
+      } catch (_) {}
+    }
+    if (!v) { try { v = String((info.buildId && info.buildId.version) || ''); } catch (_) {} }
+    info.productVersion = v || 'inconnu';
+    info.productVersionSource = process.env.SUDO_VERSION ? 'SUDO_VERSION' : (v ? 'version.json/manifeste' : 'absent');
+  } catch (_) { info.productVersion = 'inconnu'; }
   try { info.build = String(opts.build || 'unknown'); } catch (_) { info.build = 'unknown'; }
   try { info.node = process.version; } catch (_) { info.node = '?'; }
   try { info.os = os.platform() + ' ' + os.release() + ' ' + os.arch(); } catch (_) { info.os = '?'; }
@@ -341,6 +359,9 @@ class AgentLogger {
     const banner = [
       '# === session start ' + e.ts + ' ===',
       '# build: ' + flatField(facts.build) + ' | node: ' + flatField(facts.node) + ' | os: ' + flatField(facts.os),
+      // H1-E3 : version produit (version.json), avec sa source, pour qu'un
+      // journal neuf dise quelle version tourne sans ouvrir le manifeste.
+      '# version produit: ' + flatField(facts.productVersion) + ' [source=' + flatField(facts.productVersionSource) + ']',
       '# cpu: ' + flatField(facts.cpu) + ' | provider: ' + flatField(typeof facts.provider === 'object' ? JSON.stringify(facts.provider) : facts.provider),
       '# ramMB: total=' + flatField(facts.ramTotalMB) + ' free=' + flatField(facts.ramFreeMB) + ' | port: ' + flatField(facts.port),
       '# commit: agent=' + flatField(bid.agent) + ' backend=' + flatField(bid.backend) +

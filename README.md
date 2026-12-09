@@ -40,8 +40,10 @@ téléchargé automatiquement au premier démarrage du runtime
   packaging (étape 7c du workflow 03).
 - **Émulateur = docker requis** : les routes `/emulator/*` exigent un
   compte admin + docker fonctionnel, sinon erreur explicite.
-- **Compte admin initial** : `admin` / `admin123` créé au premier
-  démarrage (stocké hashé bcrypt). À changer immédiatement.
+- **Compte admin initial** : aucun compte livré. Le premier lancement
+  propose de créer le compte administrateur (`/api/auth/register`,
+  mot de passe >= 10 caracteres, hache bcrypt). L'ancien couple
+  `admin` / `admin123` est refuse (H1-C). Detail : `docs/H1-DURCISSEMENT.md`.
 
 ## Matériel recommandé
 

@@ -66,6 +66,9 @@ function buildDiagnosticBundle(opts) {
 
   let extVersion = 'unknown';
   try { extVersion = String((opts.getExtensionVersion && opts.getExtensionVersion()) || 'unknown'); } catch (_) {}
+  // H1-E3 : version produit (version.json), a cote de la version du composant.
+  let productVersion = 'inconnu';
+  try { productVersion = String((opts.getProductVersion && opts.getProductVersion()) || 'inconnu'); } catch (_) {}
   let backendInfo = null;
   try { backendInfo = maskSecretsDeep(safeJson(opts.getBackendInfo ? opts.getBackendInfo() : null), 0); } catch (_) { backendInfo = null; }
   let runtimeState = null;
@@ -78,7 +81,7 @@ function buildDiagnosticBundle(opts) {
   let buildManifest = null;
   try { buildManifest = maskSecretsDeep(safeJson(opts.getBuildManifest ? opts.getBuildManifest() : null), 0); } catch (_) { buildManifest = null; }
   push('build.json', JSON.stringify(buildManifest || { found: false, raison: 'manifeste non fourni par l hote' }, null, 2));
-  push('versions.json', JSON.stringify({ extension: maskSecrets(extVersion), backend: backendInfo, build: (buildManifest && buildManifest.found) ? 'manifeste present' : 'manifeste absent', logFormat: FORMAT_VERSION }, null, 2));
+  push('versions.json', JSON.stringify({ produit: maskSecrets(productVersion), extension: maskSecrets(extVersion), backend: backendInfo, build: (buildManifest && buildManifest.found) ? 'manifeste present' : 'manifeste absent', logFormat: FORMAT_VERSION }, null, 2));
   push('config-sanitized.json', JSON.stringify(config, null, 2));
   push('runtime-state.json', JSON.stringify(runtimeState, null, 2));
 

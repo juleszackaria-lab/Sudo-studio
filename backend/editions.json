@@ -1,0 +1,45 @@
+{
+ "schema": 1,
+ "order": [
+  "community",
+  "team",
+  "enterprise"
+ ],
+ "editions": {
+  "community": {
+   "label": "Community",
+   "features": [
+    "chat",
+    "doctor",
+    "sdk"
+   ]
+  },
+  "team": {
+   "label": "Team",
+   "features": [
+    "chat",
+    "doctor",
+    "sdk",
+    "devops",
+    "environment",
+    "agent"
+   ]
+  },
+  "enterprise": {
+   "label": "Enterprise",
+   "features": [
+    "chat",
+    "doctor",
+    "sdk",
+    "devops",
+    "environment",
+    "agent",
+    "security",
+    "duplication",
+    "central",
+    "cicd",
+    "license"
+   ]
+  }
+ }
+}

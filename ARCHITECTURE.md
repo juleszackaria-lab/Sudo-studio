@@ -24,7 +24,7 @@ code le 17/10/2026 (P28) ; les éléments non câblés sont signalés.
 
 | Composant | Dossier | Port | Protocole | Authentification |
 |---|---|---|---|---|
-| Backend API | `backend/` | `5000` (`PORT` ou 5000, écoute `0.0.0.0`) | HTTP + Socket.IO | JWT (`/api/auth/*`), bcrypt |
+| Backend API | `backend/` | `5000` (`PORT` ou 5000, écoute **127.0.0.1** par défaut ; `SUDO_BACKEND_HOST` pour le mode réseau) | HTTP + Socket.IO | JWT (`/api/auth/*`), bcrypt |
 | Runtime IA | `backend/runtime/` | `6000` (`--port`, `--host` défaut `127.0.0.1`) | HTTP REST + OpenAI-compat | aucune (boucle locale uniquement) |
 | Agent local | `sudo-agent/` | éphémère (spawn, poignée `ready` sur stdout) | HTTP + jeton | `SUDO_AGENT_TOKEN` 32 octets |
 | Extension | `sudo-ai-extension/` | — (dans l'éditeur) | appels backend + agent | JWT + stockage secret VSCode |
@@ -48,7 +48,7 @@ code le 17/10/2026 (P28) ; les éléments non câblés sont signalés.
 | `supervisor.routes.js` | `/api/supervisor/runtime-status` | état du runtime vu du backend |
 
 Données backend : `data/enterprise.json` (lowdb, créé au 1er démarrage ;
-compte `admin`/`admin123` initial, hash bcrypt) ; licence dans
+aucun compte livre (creation au premier lancement), hash bcrypt ; licence dans
 `~/.sudo_studio/` ; journaux techniques `~/.sudo_studio/logs`
 (voir `docs/LOGS.md`).
 
