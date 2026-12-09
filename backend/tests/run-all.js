@@ -28,11 +28,21 @@ const repoRoot = path.join(testsDir, '..', '..');
 // (AgentServer.js). Elle a son propre job CI et n'est donc pas rejouee ici :
 // la lancer ici la ferait dependre de l'environnement du compositeur.
 const EXCLUES = new Set(['test-p72-product-acceptance.js']);
+
+/**
+ * E4-1 : la liste des suites EXECUTEES est une fonction, pour que le test du
+ * README veridique (backend/tests/test-e4-1.js) compte EXACTEMENT ce que le
+ * compositeur execute, et pas une liste recopiee a la main.
+ * @param {{verbose?: boolean}} [opts]
+ */
+function listeSuites(opts) {
+  const o = opts || {};
+  const log = o.verbose === false ? function () {} : console.log;
 const suites = fs.readdirSync(testsDir)
     .filter((f) => /^test-p.*\.js$/.test(f))
     .filter((f) => {
         if (!EXCLUES.has(f)) return true;
-        console.log('SKIP ' + f + ' (acceptation produit : job CI dedie, environnement vierge)');
+        log('SKIP ' + f + ' (acceptation produit : job CI dedie, environnement vierge)');
         return false;
     })
     .sort()
@@ -53,7 +63,8 @@ suites.push({ file: path.join(testsDir, 'test-e1-3.js'), cwd: testsDir });
 // D1 : DevOps REEL (moteur d execution, plans/approbations, Docker, Dockerfile,
 // Kubernetes, deploiement opt-in, pipelines). Faux docker/kubectl dans le PATH :
 // environ 12 s, aucun reseau, aucun vrai Docker.
-for (const f of ['test-e2-1.js', 'test-e2-2.js', 'test-e2-3.js', 'test-e3-1.js', 'test-e3-2.js', 'test-e3-3.js', 'test-h1-durcissement.js', 'test-d1-devops.js']) {
+// E4 : README veridique (le nombre de suites annonce est verifie, pas recopie).
+for (const f of ['test-e2-1.js', 'test-e2-2.js', 'test-e2-3.js', 'test-e3-1.js', 'test-e3-2.js', 'test-e3-3.js', 'test-h1-durcissement.js', 'test-d1-devops.js', 'test-e4-1.js']) {
     const fp = path.join(testsDir, f);
     if (fs.existsSync(fp)) suites.push({ file: fp, cwd: testsDir });
     else console.log('SKIP ' + f + ' (absent)');
@@ -63,8 +74,19 @@ suites.push({ file: path.join(repoRoot, 'test-extension-complete.js'), cwd: repo
 if (process.env.SUDO_LIVE === '1') {
     suites.push({ file: path.join(testsDir, 'test-ai-flow.js'), cwd: testsDir });
 } else {
-    console.log('SKIP test-ai-flow.js (live E2E needs runtime+backend; rerun with SUDO_LIVE=1)');
+    log('SKIP test-ai-flow.js (live E2E needs runtime+backend; rerun with SUDO_LIVE=1)');
 }
+return suites;
+}
+
+if (require.main !== module) {
+    // E4-1 : importe par le test du README veridique -> aucune suite n'est
+    // executee, on rend seulement de quoi compter.
+    module.exports = { listeSuites, EXCLUES, testsDir, repoRoot };
+    return;
+}
+
+const suites = listeSuites();
 
 let failed = 0;
 for (const s of suites) {
