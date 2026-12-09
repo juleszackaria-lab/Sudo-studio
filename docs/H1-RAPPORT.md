@@ -420,10 +420,10 @@ ont **rougi**, et chacun a appris quelque chose :
    `[FAIL] backend\editions.json diverge de editions.json` alors que le
    contenu etait identique : `git checkout` en **CRLF** sous Windows. La
    comparaison est maintenant neutre sur les fins de ligne. La CI avait raison
-   de refuser un " c'est identique " non verifie.
+   de refuser un "c'est identique" non verifie.
 3. **Fumee du paquet, run `48356035591`** :
    `P46-4 panels 0/16, exthostErrs=1`, journal de l'hote d'extension :
-   `Error: Cannot find module '../../../editions.json'`. L'extension " live "
+   `Error: Cannot find module '../../../editions.json'`. L'extension "live"
    du paquet ne copie que `extension.js`, `package.json` et `src/` : la copie
    de `editions.json` placee a la racine de l'extension n'existait donc pas
    dans le paquet, et l'activation echouait. Corrige : la table vit **dans
@@ -432,7 +432,7 @@ ont **rougi**, et chacun a appris quelque chose :
 
 **Note honnete sur le run de paquet final `48362722942`** : il est `success`,
 le portail bloquant `GATE RESULT: SUCCESS (22 checks, 3 skipped)` est vert,
-mais le job **best-effort** " P35 panel render " a echoue sur l'etape
+mais le job **best-effort** "P35 panel render" a echoue sur l'etape
 `start.bat PHASE 5 + hidden launch`. C'est l'intermittent deja documente en
 E3-1/E3-2 (rouge puis vert sans changement de code, jamais reproduit) ; il ne
 bloque pas la publication et n'est pas corrige ici faute de trace exploitable.
