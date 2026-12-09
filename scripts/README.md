@@ -30,6 +30,12 @@ workflow, un test, `package.json` ou un document d'exploitation.
 | `agent-p72.ps1`, `agent-p73.ps1` | Recettes des phases P72 / P73 |
 | `security-scan.js` | Recherche de secrets dans le code et l'historique |
 
+## Journal d'audit (E4-9)
+
+| Script | Ce qu'il fait | Appele par |
+|---|---|---|
+| `audit-export.js` | Exporte le journal d'audit en texte lisible et chaine SHA-256 (qui a approuve quoi, quand, diff, verdict) ; `--verify` detecte une entree modifiee ou supprimee | a la main / `backend/tests/test-e4-9.js` |
+
 ## scripts/ci/ - ce que la CI appelle
 
 | Script | Role |

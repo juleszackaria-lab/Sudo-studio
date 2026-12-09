@@ -95,3 +95,34 @@ des tâches → le superviseur détecte la panne après 3 sondages ratés
 `backend/tests/test-p21-logs.js` (format, en-têtes, rotation, masquage,
 export, visionneuse, superviseur, journalisation
 autofix/sdk/duplication).
+
+## Export d'audit verifiable (E4-9)
+
+Le journal est la source ; l'export est la piece qu'on transmet.
+
+```
+node scripts/audit-export.js --home <dossier produit> --sortie audit.txt
+node scripts/audit-export.js --verify audit.txt
+```
+
+- Chaque ligne d'export porte : `#numero`, l'horodatage, le composant, `qui=`
+  (session ou operateur), `quoi=` (outil ou capacite), `cible=`, `verdict=`,
+  `diff=` (nombre de lignes + empreinte SHA-256 du diff) et le message.
+- **Chaine** : `hash = SHA-256(prev + corps de la ligne)`, `prev` etant le hash
+  de la ligne precedente (la premiere part de `GENESE`). Toute modification du
+  texte, meme d'un caractere, casse le hash de la ligne ; toute suppression
+  casse le `prev` de la ligne suivante (ou laisse un numero manquant).
+- **Verification** : `--verify` refait le calcul et affiche les numeros
+  (`modifiees=[...] supprimees=[...]`), sortie 0 si la chaine est intacte,
+  1 sinon. Un fichier illisible ou sans ligne d'audit est aussi un echec
+  explicite (`unreadable`, `empty`).
+- **Aucun secret** : le filtre du journal (`maskSecrets` / `maskSecretsDeep`)
+  passe sur chaque champ avant la mise en forme ; un dernier controle refuse
+  d'ecrire l'export si un motif de secret subsiste (`secret_detecte`, aucun
+  fichier ecrit).
+- Source : `agent.jsonl` en priorite (champs exacts), repli sur `agent.log`
+  (lignes P21 analysees) si le JSONL est absent ; le repli est annonce dans
+  l'en-tete de l'export.
+- Limite assumee : la chaine protege l'export transmis, pas le journal lui-meme
+  (qui reste un fichier de travail). Pour sceller une periode : exporter, puis
+  conserver la ligne `queue=<hash>` de l'export.
