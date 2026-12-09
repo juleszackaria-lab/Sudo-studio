@@ -60,7 +60,7 @@ accepte desormais un fichier ajoute sous `sudo-agent/src/`.
 | `tsc` / `dart` / formateurs reels | **NON MESURE** (E4-6) | binaires absents de la machine de test ; les refus sont verifies, les executions non |
 | Mises a jour hors ligne signees Ed25519 | **A FAIRE** (infra) | hors perimetre E4-B |
 | `--network none` sur le paquet installe | **NON MESURE** ici | necessite le PC Windows et le paquet 03 (packager) |
-| Duree du workflow 00 apres ajout | **NON MESURE au moment d'ecrire** | sera releve dans le run 00 lance sur le commit final (voir section 5) |
+| Duree du workflow 00 apres ajout | **MESURE : 342 s** (run `48430955719`, commit `35811eb`) | contre 304 s au dernier run d'avant E4 (H1 `48359575230`) : **+38 s**, sous le budget de +1 min |
 
 ## 5. Procedure exacte pour relancer 01 et 02 sur le commit final
 
@@ -88,3 +88,34 @@ sont pas touchees ici.
 ## 6. Etat final des 11 lots
 
 Voir `docs/E4-CONSTAT.md`, section « Etat final des 11 lots E4 (E4-A + E4-B) ».
+
+
+## 7. Runs lances (fin de session)
+
+Push de `main` : `d01796c..35811eb` (18 commits). Trois runs sur le commit final
+`35811eb`, tous **success** :
+
+| Workflow | Run | Debut -> fin | Duree | Comparaison |
+|---|---|---|---|---|
+| 00 - Test suite | `48430955719` | 23:29:32 -> 23:35:14 | **342 s** | 304 s avant E4 (H1 `48359575230`) : **+38 s** pour 11 suites de plus, sous le budget +1 min |
+| 01 - Backend EXE | `48430958925` | 23:29:34 -> 23:30:43 | **69 s** | 68 s (H1) : inchange |
+| 02 - Runtime | `48430962097` | 23:29:35 -> 23:43:02 | **807 s** | 747 s (H1) : +60 s, variance du runner (aucune dependance ajoutee) |
+
+Compositeur dans le run 00 : `TOTAL: 113 suites, 0 failed`, journal publie en
+artefact. Workflows 03/04/05 (packager) **non lances** : leurs epingles ne sont
+pas touchees par cette session.
+
+### Ce que la CI a revele (et que la machine locale ne voyait pas)
+
+Les runs ont d'abord ete **rouges** (`48428310316` : 4 suites, puis
+`48429943072` : 1 suite). Quatre defauts reels, corriges :
+
+| Defaut | Cause | Correction |
+|---|---|---|
+| `test-e4-5` R1 | `sudo-agent/data/quotas.json` etait **ignore par git** (`.gitignore` : `data/`) : absent en CI | regle explicite `.gitignore` (dossier re-inclu, seuls `model-profiles.json` et `quotas.json` autorises) |
+| `test-e4-2` R6 | `bench-results/agent-bench-report.json` **ignore** : la page generee ne pouvait pas etre reproduite en CI | `bench-results/*` ignore sauf ce rapport de reference |
+| `test-e4-10` | le faux fournisseur ecrivait du `export` dans un `.js` : refuse par `node --check` sous **node 18** (runner) alors que node 20 local l'accepte | contenu CJS dans la suite **et** dans `scripts/ci/prompt-bench.js` |
+| `test-d1-devops` A3/E3 | le runner a un vrai `docker` et un vrai `helm` : les controles negatifs « outil absent » etaient de faux negatifs | temoin a nom d'outil inexistant partout + PATH vide pour la mesure Docker, et verification honnete de helm selon la machine |
+
+Aucun test n'a ete supprime ni affaibli : les deux controles de D1 gagnent meme
+un temoin supplementaire.

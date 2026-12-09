@@ -202,6 +202,9 @@ ne soit pris pour l'autre.
 | E4-11 | **FAIT** | `test-e4-11.js` 25/0 | `4d1cfd7` |
 
 Compositeur : **113 suites** (`listeSuites()`), aucun test supprime.
+CI (commit `35811eb`) : run 00 `48430955719` **success** en **342 s**
+(113 suites, 0 failed), run 01 `48430958925` **success** en 69 s, run 02
+`48430962097` **success** en 807 s. Workflows 03/04/05 non lances.
 Detail des lots 6 a 11, chiffres avant/apres et procedure de relance des runs :
 `docs/E4-B-RAPPORT.md`.
 Requires de `loop.js` (preuve, 45/45 appeles, 0 mort) :
