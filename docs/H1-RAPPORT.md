@@ -403,7 +403,7 @@ ok - G2 les quatre scripts archives ont bouge (git mv)
 ok - G3 aucun workflow n appelle un script archive
 ```
 
-`run-all` rejoue apres le deplacement : **101 suites, 0 failed** (240 s).
+`run-all` rejoue apres le deplacement : **101 suites, 0 failed** (230 s, 3 min 50).
 
 ---
 
