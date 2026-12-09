@@ -26,6 +26,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 
 const cahier = require('./cahier');
 const squelette = require('./squelette');
@@ -249,6 +250,24 @@ function signatures(root, fichiersFaits, sauf) {
  * Contrainte dure : le prompt ne depasse jamais `ratioMax` (defaut 60 %) de la
  * fenetre reelle. Le cahier complet n'est JAMAIS inclus.
  */
+/**
+ * E4-10 : PARTIE STABLE de la fiche. Identique a l'octet pour tous les fichiers
+ * d'un meme chantier (aucune donnee volatile : ni horodatage, ni RAM, ni
+ * compteur), donc le cache de prefixe du runtime peut la reutiliser d'un tour a
+ * l'autre. Construite UNE fois par chantier.
+ */
+function prefixeFiche(opts) {
+  const o = opts || {};
+  const conventions = (o.conventions || []).slice(0, 5);
+  const morceaux = [];
+  morceaux.push('Tu ecris UN SEUL fichier. Tu reponds UNIQUEMENT par un bloc, sans commentaire autour.');
+  morceaux.push('CONVENTIONS : ' + conventions.join(' ; '));
+  morceaux.push('INTERDIT : creer un autre fichier, inventer des fonctions deja listees, installer quoi que ce soit.');
+  const texte = morceaux.join('\n\n');
+  return { texte: texte, octets: Buffer.byteLength(texte, 'utf8'),
+    empreinte: crypto.createHash('sha256').update(texte).digest('hex').slice(0, 12) };
+}
+
 function fiche(opts) {
   const o = opts || {};
   const nCtx = Math.max(512, Number(o.nCtx) || 4096);
@@ -256,14 +275,19 @@ function fiche(opts) {
   const exigences = (o.exigences || []).map((e) => '- ' + (e.id || '?') + ' : ' + String(e.texte || e).slice(0, 160));
   const voisins = (o.signatures || []).slice(0, 8);
   const conventions = (o.conventions || []).slice(0, 5);
+  const stable = o.prefixe ? String(o.prefixe) : null;
   const morceaux = [];
-  morceaux.push('Tu ecris UN SEUL fichier. Tu reponds UNIQUEMENT par un bloc, sans commentaire autour.');
+  // E4-10 : quand le prefixe stable est fourni, il est EN TETE, a l'octet pres,
+  // et la partie variable vient apres (au lieu de s'intercaler des le debut).
+  morceaux.push(stable || 'Tu ecris UN SEUL fichier. Tu reponds UNIQUEMENT par un bloc, sans commentaire autour.');
   morceaux.push('FICHIER : ' + o.chemin);
   morceaux.push('ROLE : ' + String(o.role || '').slice(0, 200));
   if (exigences.length) morceaux.push('EXIGENCES A SATISFAIRE :\n' + exigences.join('\n'));
   if (voisins.length) morceaux.push('SIGNATURES DEJA ECRITES (a reutiliser, ne pas redefinir) :\n' + voisins.join('\n'));
-  morceaux.push('CONVENTIONS : ' + conventions.join(' ; '));
-  morceaux.push('INTERDIT : creer un autre fichier, inventer des fonctions deja listees, installer quoi que ce soit.');
+  if (!stable) {
+    morceaux.push('CONVENTIONS : ' + conventions.join(' ; '));
+    morceaux.push('INTERDIT : creer un autre fichier, inventer des fonctions deja listees, installer quoi que ce soit.');
+  }
   let texte = morceaux.join('\n\n');
   // Si la fiche depasse la part autorisee, on coupe les parties les moins
   // utiles (conventions puis voisins) et on le DIT dans la fiche.
@@ -279,7 +303,11 @@ function fiche(opts) {
   }
   const mesure = { caracteres: texte.length, tokensEstimes: Math.ceil(texte.length / DESC_MAX_TOKENS),
     fenetre: nCtx, ratio: Math.round((Math.ceil(texte.length / DESC_MAX_TOKENS) / nCtx) * 1000) / 10, tronquee: coupe };
-  return { texte: texte, mesure: mesure, maxCar: maxCar, depasse: texte.length > maxCar };
+  // prefixe en tete : longueur reutilisable par le cache du runtime (0 si aucun).
+  let prefixeOctets = 0;
+  if (stable && texte.indexOf(stable) === 0) prefixeOctets = Buffer.byteLength(stable, 'utf8');
+  return { texte: texte, mesure: mesure, maxCar: maxCar, depasse: texte.length > maxCar,
+    prefixeOctets: prefixeOctets };
 }
 
 // --------------------------------------------------------------- estimation
@@ -397,92 +425,155 @@ async function executer(opts) {
   let interrompu = false;
   let enPauseVu = false;
 
-  for (const f of etat.fichiers) {
-    if (f.statut === 'fait') continue;
-    if (enPause()) { enPauseVu = true; etat.pauses += 1; break; }
-    if (o.stopperApres && faitsDepuisReprise >= o.stopperApres) { interrompu = true; break; }
-    if (etat.statut === 'arrete') break;
-    const t0 = maintenant();
-    f.statut = 'en_cours';
-    enregistrer(root, etat);   // point de reprise AVANT le travail
+  // E4-10 : prefixe stable construit UNE seule fois (identique a l'octet pour
+  // tous les fichiers du chantier) et concurrence DECLAREE par le profil
+  // (defaut 1 = comportement inchange : un fichier a la fois, dans l'ordre).
+  const conc = Math.max(1, Math.min(4, Number(o.concurrence) || 1));
+  const prefixeStable = prefixeFiche({ conventions: analyse.conventions || [] });
+  const mesuresPrompt = { prefixeOctets: prefixeStable.octets,
+    prefixeEmpreinte: prefixeStable.empreinte, constructions: 0, avecPrefixe: 0,
+    concurrence: conc, msConstruction: 0, groupes: 0, appelsParalleles: 0 };
+
+  function construireFiche(f) {
+    const t = Date.now();
     const exigencesDuFichier = (f.exigences || []).map((id) => (etat.exigences.find((e) => e.id === id) || {}))
       .filter((e) => e.id);
     const fait = etat.fichiers.filter((x) => x.statut === 'fait').map((x) => x.chemin);
     // E4-7 : signatures de TOUT le projet (index lexical), pas seulement des
-    // fichiers deja faits ; repli sur l ancien calcul si l index est vide.
+    // fichiers deja faits ; repli sur l'ancien calcul si l'index est vide.
     const exigencesTexte = exigencesDuFichier.map((e) => String(e.texte || '')).join(' ');
     const sigsIndex = signaturesIndex(root, { chemin: f.chemin, exigences: exigencesTexte });
     const sigs = (sigsIndex && sigsIndex.length) ? sigsIndex : signatures(root, fait, f.chemin);
-    const ficheCourante = fiche({
+    const fc = fiche({
       chemin: f.chemin, role: f.role, exigences: exigencesDuFichier,
       signatures: sigs, conventions: analyse.conventions || [],
-      nCtx: o.nCtx || 4096,
+      nCtx: o.nCtx || 4096, prefixe: prefixeStable.texte,
     });
-    let okFichier = false;
-    let preuve = '';
-    let dernierBloc = null;
-    let erreurReelle = '';
-    for (let essai = 0; essai < 2 && !okFichier; essai++) {   // 2 cycles maximum
-      f.tentatives += 1;
-      const question = essai === 0
-        ? ficheCourante.texte
-        : ficheCourante.texte + '\n\nL essai precedent a echoue :\n' + String(erreurReelle).slice(0, 600)
-          + '\nCorrige et renvoie UN SEUL bloc pour ' + f.chemin + '.';
-      let reponse = null;
-      try {
-        reponse = await o.chat({ messages: [{ role: 'user', content: question }],
-          temperature: 0.1, maxTokens: Math.min(1200, Math.round((o.nCtx || 4096) * 0.3)) });
-      } catch (e) {
-        erreurReelle = 'appel modele echoue : ' + String((e && e.message) || e).slice(0, 200);
-        break;
-      }
-      etat.tours += 1;
-      const texte = String((reponse && reponse.text) || '');
-      const parse = guided.parseBlocs(texte);
-      if (!parse.ok || !parse.blocs.length) {
-        erreurReelle = 'aucun bloc exploitable (' + (parse.reason || 'reponse vide') + ')';
-        continue;
-      }
-      const bloc = parse.blocs[0];
-      dernierBloc = bloc;
-      // Le modele doit ecrire LE fichier demande : un autre chemin est refuse.
-      if (bloc.chemin && bloc.chemin !== f.chemin) {
-        erreurReelle = 'bloc pour ' + bloc.chemin + ' alors que la fiche demandait ' + f.chemin;
-        continue;
-      }
-      // E4-4 : le pas est transactionnel (instantane + registre). Un echec
-      // remet le fichier a l'octet pres et le dit dans la preuve.
-      let txPas = null;
-      try { txPas = transaction.debut(root, [f.chemin]); } catch (_) { txPas = null; }
-      const app = edit.appliquerBloc(
-        bloc.type === 'edition'
-          ? Object.assign({}, bloc, { chemin: f.chemin })
-          : { type: 'fichier', chemin: f.chemin, contenu: bloc.contenu },
-        { root: root, approve: false });
-      if (app.statut !== 'applique') {
-        let detailTx = '';
-        if (txPas) {
-          const rr = transaction.restaurer(txPas);
-          detailTx = ' (transaction : ' + rr.detail + ')';
-        }
-        erreurReelle = app.statut + ' : ' + (app.detail || '') + detailTx;
-        continue;
-      }
-      if (txPas) transaction.valider(txPas);
-      okFichier = true;
-      preuve = app.statut + ' (syntaxe : ' + (app.controle || 'aucun controle annonce') + ')';
+    mesuresPrompt.msConstruction += Date.now() - t;
+    mesuresPrompt.constructions += 1;
+    if (fc.prefixeOctets > 0) mesuresPrompt.avecPrefixe += 1;
+    return fc;
+  }
+
+  function appliquerReponse(f, reponse) {
+    const texte = String((reponse && reponse.text) || '');
+    const parse = guided.parseBlocs(texte);
+    if (!parse.ok || !parse.blocs.length) {
+      return { ok: false, erreur: 'aucun bloc exploitable (' + (parse.reason || 'reponse vide') + ')' };
     }
-    f.ms += maintenant() - t0;
-    etat.actifMs += f.ms;
-    f.statut = okFichier ? 'fait' : 'echouee';
-    f.preuve = okFichier ? preuve : (erreurReelle || 'echec sans raison');
-    if (okFichier) marquerExigences(etat, f);
-    etat.journal.push({ at: new Date().toISOString(), fichier: f.chemin, statut: f.statut,
-      preuve: f.preuve.slice(0, 300), ms: f.ms, essais: f.tentatives });
-    enregistrer(root, etat);
-    if (o.onEvent) o.onEvent({ type: 'chantier.fichier', fichier: f.chemin, statut: f.statut,
-      preuve: f.preuve, n: etat.journal.length, total: etat.fichiers.length });
-    faitsDepuisReprise += 1;
+    const bloc = parse.blocs[0];
+    // Le modele doit ecrire LE fichier demande : un autre chemin est refuse.
+    if (bloc.chemin && bloc.chemin !== f.chemin) {
+      return { ok: false, erreur: 'bloc pour ' + bloc.chemin + ' alors que la fiche demandait ' + f.chemin };
+    }
+    // E4-4 : le pas est transactionnel (instantane + registre).
+    let txPas = null;
+    try { txPas = transaction.debut(root, [f.chemin]); } catch (_) { txPas = null; }
+    const app = edit.appliquerBloc(
+      bloc.type === 'edition'
+        ? Object.assign({}, bloc, { chemin: f.chemin })
+        : { type: 'fichier', chemin: f.chemin, contenu: bloc.contenu },
+      { root: root, approve: false });
+    if (app.statut !== 'applique') {
+      let detailTx = '';
+      if (txPas) {
+        const rr = transaction.restaurer(txPas);
+        detailTx = ' (transaction : ' + rr.detail + ')';
+      }
+      return { ok: false, erreur: app.statut + ' : ' + (app.detail || '') + detailTx };
+    }
+    if (txPas) transaction.valider(txPas);
+    return { ok: true, preuve: app.statut + ' (syntaxe : ' + (app.controle || 'aucun controle annonce') + ')' };
+  }
+
+  let idx = 0;
+  while (idx < etat.fichiers.length) {
+    const f = etat.fichiers[idx];
+    if (f.statut === 'fait') { idx += 1; continue; }
+    if (enPause()) { enPauseVu = true; etat.pauses += 1; break; }
+    if (o.stopperApres && faitsDepuisReprise >= o.stopperApres) { interrompu = true; break; }
+    if (etat.statut === 'arrete') break;
+
+    // Groupe = meme rang seulement (jamais deux rangs melanges), borne par la
+    // concurrence declaree. Avec concurrence 1, le groupe fait UN fichier.
+    const groupe = [f];
+    if (conc > 1) {
+      const r0 = rang(f.chemin);
+      let j = idx + 1;
+      while (j < etat.fichiers.length && groupe.length < conc
+        && etat.fichiers[j].statut !== 'fait' && rang(etat.fichiers[j].chemin) === r0) {
+        groupe.push(etat.fichiers[j]);
+        j += 1;
+      }
+    }
+    idx += groupe.length;
+
+    mesuresPrompt.groupes += 1;
+    mesuresPrompt.appelsParalleles += Math.max(0, groupe.length - 1);
+    const debuts = new Map();
+    const fichesGroupe = new Map();
+    for (const x of groupe) {
+      debuts.set(x.chemin, maintenant());
+      x.statut = 'en_cours';
+      fichesGroupe.set(x.chemin, construireFiche(x));
+    }
+    enregistrer(root, etat);   // point de reprise AVANT le travail
+
+    // Essai 1 : les appels modele du groupe partent ensemble (fichiers
+    // distincts, meme rang). Les ECRITURES restent sequentielles : une seule
+    // transaction a la fois, jamais deux ecritures entrelacees.
+    const demandes = groupe.map((x) => o.chat({
+      messages: [{ role: 'user', content: fichesGroupe.get(x.chemin).texte }],
+      temperature: 0.1,
+      maxTokens: Math.min(1200, Math.round((o.nCtx || 4096) * 0.3)),
+    }).then((r) => ({ ok: true, r: r })).catch((e) => ({ ok: false, e: e })));
+    const reponses = await Promise.all(demandes);
+    const resultats = new Map();
+    for (let k = 0; k < groupe.length; k++) {
+      const x = groupe[k];
+      x.tentatives += 1;
+      etat.tours += 1;
+      const rep = reponses[k];
+      if (!rep.ok) {
+        resultats.set(x.chemin, { ok: false,
+          erreur: 'appel modele echoue : ' + String((rep.e && rep.e.message) || rep.e).slice(0, 200) });
+        continue;
+      }
+      resultats.set(x.chemin, appliquerReponse(x, rep.r));
+    }
+
+    // Essai 2 : un par un, uniquement pour les fichiers en echec.
+    for (const x of groupe) {
+      const r0 = resultats.get(x.chemin);
+      if (r0.ok || x.tentatives >= 2) continue;
+      x.tentatives += 1;
+      const question = fichesGroupe.get(x.chemin).texte + '\n\nL essai precedent a echoue :\n'
+        + String(r0.erreur).slice(0, 600) + '\nCorrige et renvoie UN SEUL bloc pour ' + x.chemin + '.';
+      try {
+        const rep = await o.chat({ messages: [{ role: 'user', content: question }],
+          temperature: 0.1, maxTokens: Math.min(1200, Math.round((o.nCtx || 4096) * 0.3)) });
+        etat.tours += 1;
+        resultats.set(x.chemin, appliquerReponse(x, rep));
+      } catch (e) {
+        resultats.set(x.chemin, { ok: false,
+          erreur: 'appel modele echoue : ' + String((e && e.message) || e).slice(0, 200) });
+      }
+    }
+
+    for (const x of groupe) {
+      const r = resultats.get(x.chemin) || { ok: false, erreur: 'aucun resultat' };
+      x.ms += maintenant() - debuts.get(x.chemin);
+      etat.actifMs += x.ms;
+      x.statut = r.ok ? 'fait' : 'echouee';
+      x.preuve = r.ok ? r.preuve : (r.erreur || 'echec sans raison');
+      if (r.ok) marquerExigences(etat, x);
+      etat.journal.push({ at: new Date().toISOString(), fichier: x.chemin, statut: x.statut,
+        preuve: x.preuve.slice(0, 300), ms: x.ms, essais: x.tentatives });
+      enregistrer(root, etat);
+      if (o.onEvent) o.onEvent({ type: 'chantier.fichier', fichier: x.chemin, statut: x.statut,
+        preuve: x.preuve, n: etat.journal.length, total: etat.fichiers.length });
+      faitsDepuisReprise += 1;
+    }
   }
 
   // jalons : build / lint / tests detectes, 2 cycles maximum
@@ -509,6 +600,7 @@ async function executer(opts) {
     id: etat.id, statut: etat.statut, interrompu: interrompu, enPause: enPauseVu,
     plan: plan, etat: etat, rapport: rapport,
     estimation: estimer(etat.fichiers.filter((x) => x.statut !== 'fait').length, o.mesures),
+    mesuresPrompt: mesuresPrompt,
     registre: cheminRegistre(root, etat.id),
   };
 }
@@ -572,4 +664,4 @@ function rapportFinal(etat) {
 }
 
 module.exports = { planifier, fiche, signatures, estimer, executer, reprendre,
-  rapportFinal, charger, enregistrer, cheminRegistre, textePlan, rang };
+  rapportFinal, charger, enregistrer, cheminRegistre, textePlan, rang, prefixeFiche, fiche };

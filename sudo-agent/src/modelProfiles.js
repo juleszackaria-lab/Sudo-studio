@@ -248,7 +248,24 @@ function overrideFrom(stateDir) {
   } catch (_) { return null; }
 }
 
+/**
+ * E4-10 : concurrence DECLAREE par un profil (donnee, pas de seuil en dur).
+ * Defaut 1 : un fichier a la fois, comportement inchange. Borne 1..4.
+ */
+function concurrence(profilId) {
+  let id = profilId;
+  if (!id) {
+    try { id = load().selection.defaut; } catch (_) { return 1; }
+  }
+  let p = null;
+  try { p = load().profils[id]; } catch (_) { p = null; }
+  if (!p) return 1;
+  const n = Number(p.concurrence);
+  if (!isFinite(n) || n < 1) return 1;
+  return Math.min(4, Math.floor(n));
+}
+
 module.exports = {
   FILE, CATALOGUE, load, reload, choose, describe, recommend,
-  paramsFromText, evalQuand, overrideFrom,
+  paramsFromText, evalQuand, overrideFrom, concurrence,
 };

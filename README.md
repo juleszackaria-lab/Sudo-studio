@@ -11,11 +11,12 @@ l'inférence tourne sur la machine via le runtime local.
 
 | Affirmation | Valeur vérifiée | Comment la vérifier |
 |---|---|---|
-| Suites de tests exécutées par le compositeur | **111 suites, 0 échec attendu** | `cd backend && npm test` (dernière ligne `TOTAL:`) ; le chiffre du README est tenu par `backend/tests/test-e4-1.js`, qui échoue s'il diverge |
+| Suites de tests exécutées par le compositeur | **112 suites, 0 échec attendu** | `cd backend && npm test` (dernière ligne `TOTAL:`) ; le chiffre du README est tenu par `backend/tests/test-e4-1.js`, qui échoue s'il diverge |
 | Lot H1 (durcissement, audit 7.1-7.9) | fait, 38 contrôles dédiés | `node backend/tests/test-h1-durcissement.js` -> `38 passed` ; rapport `docs/H1-RAPPORT.md` |
 | Lots E1 / E2 / E3 (moteur, agent guidé, recettes) | faits : 76 / 104 / 106 contrôles | `test-e1-1.js` (22), `test-e2-1.js` (37), `test-e3-1.js` (34) et leurs suites soeurs ; rapports `docs/E1-1-RAPPORT.md`, `docs/E2-1-RAPPORT.md`, `docs/E3-1-RAPPORT.md` |
 | Lot D1 (DevOps réel : exécution, plans, Docker, k8s) | fait, 40 contrôles | `node backend/tests/test-d1-devops.js` -> `40 passed` ; rapport `docs/D1-RAPPORT.md` |
 | Recette sur paquet INSTALLÉ (Windows) | existante, exécutée par le workflow 03 sur `windows-latest` ; **non rejouée sur ce poste** | `scripts/agent-final.ps1` (PC) et portail `P46` du packager ; voir `docs/E3-3-RAPPORT.md` |
+| Prompt des chantiers (E4-10) | préfixe stable de 232 octets identique à l'octet et en tête des prompts (cache runtime possible), construction mesurée avant/après, concurrence déclarée par profil (défaut 1, groupe par rang) | `backend/tests/test-e4-10.js` ; `scripts/ci/prompt-bench.js` |
 | Journal d'audit exportable | export lisible depuis `agent.log`/`agent.jsonl` (qui a approuvé quoi, quand, diff, verdict) chaîné en SHA-256 ; `node scripts/audit-export.js --verify` détecte une entrée modifiée ou supprimée ; aucun secret | `backend/tests/test-e4-9.js` ; `sudo-agent/src/auditChain.js` |
 | Annulable / non annulable (MCP) | tout appel MCP est classé avant exécution : lecture, écriture dans le projet (instantané pris avant l'appel, `/undo` restaure) ou effet hors projet (affiché **NON ANNULABLE** dans la demande d'approbation) ; échec fermé si l'instantané est impossible | `backend/tests/test-e4-8.js` ; `sudo-agent/src/mcpSafety.js` |
 | Index de symboles et renommage | index lexical du projet (exports, fonctions, classes, routes) sans modèle ni embeddings, borné et rafraîchissable ; renommage précédé d'un aperçu et exécuté en transaction tout-ou-rien | `backend/tests/test-e4-7.js` ; `sudo-agent/src/symbolIndex.js` |
@@ -95,7 +96,7 @@ python server.enterprise.py --port 6000
 #    Dépendances webview : cd sudo-ai-extension && npm install
 ```
 
-Vérification : `cd backend && npm test` (111 suites statiques),
+Vérification : `cd backend && npm test` (112 suites statiques),
 puis `SUDO_LIVE=1 npm test` quand runtime + backend tournent.
 
 ## Mise à jour hors ligne
