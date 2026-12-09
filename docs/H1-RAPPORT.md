@@ -27,7 +27,7 @@ Chaque point de l'audit est traite dans l'ordre demande : **verdict d'abord**
 
 ## Durees CI, avant / apres (mesurees)
 
-| Workflow | Avant (`4cb5e4a`) | Apres (`006a443`) | Ecart |
+| Workflow | Avant (`4cb5e4a`) | Apres (`769f419`) | Ecart |
 |---|---|---|---|
 | `00` Test suite | `47699874719` = **311 s** | `48359575230` = **304 s** | **-7 s** |
 | `01` Backend EXE | `47700504224` = **97 s** | `48359576482` = **68 s** | **-29 s** |
@@ -36,15 +36,15 @@ Chaque point de l'audit est traite dans l'ordre demande : **verdict d'abord**
 Budget demande : **au plus une minute ajoutee, en tout**. Le travail en ajoute
 **zero** : le job 00 - celui qui porte les suites - est plus rapide
 qu'avant malgre une suite de plus (101 contre 100). Le job 01 est plus court
-de 27 s parce que `backend.exe` a perdu 187 paquets (voir A). Le job 02
+de 29 s parce que `backend.exe` a perdu 187 paquets (voir A). Le job 02
 (runtime Python) ne touche pas au code de ce lot : ses ecarts (664 s, 721 s,
 747 s sur trois executions) sont la variance de l'installation des roues
 Python sur le runner ; rien dans 02 n'a ete modifie par ce lot.
 
 Total local : `node backend/tests/run-all.js` -> **101 suites, 0 failed, 230 s**
-(relance apres le rapport : 3 min 50 ; avant : 100 suites, 0 failed, 244 s). **Aucune suite supprimee, aucune
-affaiblie** ; une suite ajoutee : `backend/tests/test-h1-durcissement.js`
-(37 controles, environ 2 s).
+(3 min 50 ; avant : 100 suites, 0 failed, 244 s). **Aucune suite supprimee,
+aucune affaiblie** ; une suite ajoutee : `backend/tests/test-h1-durcissement.js`
+(38 controles, environ 2 s).
 
 ---
 
