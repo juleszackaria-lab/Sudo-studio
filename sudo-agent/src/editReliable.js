@@ -160,12 +160,128 @@ function equilibre(texte, ouvrants, fermants) {
   return { ok: true };
 }
 
+// --- E4-3 : vrais compilateurs quand ils sont installes ------------------
+//
+// Regle : on n'annonce JAMAIS "compilateur" si aucun compilateur n'a tourne.
+// Un compilateur absent n'est pas une erreur : le controle retombe sur
+// "structurel", et le detail le dit. Aucun telechargement, aucun npx : on
+// n'utilise que ce qui est deja dans le projet (node_modules/.bin/tsc) ou dans
+// le PATH (dart, python).
+
+/** Cherche node_modules/.bin/tsc en remontant depuis la racine du projet. */
+/** Delai borne d'un compilateur, reglable pour les tests (jamais infini). */
+function delai(nom, defaut) {
+  const v = Number(process.env[nom]);
+  return isFinite(v) && v > 0 ? Math.min(v, 120000) : defaut;
+}
+
+function trouverTsc(root) {
+  const noms = process.platform === 'win32' ? ['tsc.cmd', 'tsc.bat', 'tsc'] : ['tsc'];
+  let dir = path.resolve(String(root || process.cwd()));
+  for (let i = 0; i < 8; i++) {
+    for (const nom of noms) {
+      const p = path.join(dir, 'node_modules', '.bin', nom);
+      try { if (fs.statSync(p).isFile()) return p; } catch (_) {}
+    }
+    const haut = path.dirname(dir);
+    if (haut === dir) break;
+    dir = haut;
+  }
+  return null;
+}
+
+/** Vrai si un binaire du PATH repond (jamais d'installation). */
+function dansPath(nom) {
+  const r = spawnSync(nom, ['--version'], { encoding: 'utf8', timeout: 5000 });
+  return !!(r && r.status === 0);
+}
+
+/**
+ * Compile UN fichier TS avec le compilateur DU PROJET, sur une copie
+ * temporaire (on controle ce qu'on va ecrire, pas ce qui est deja sur le
+ * disque). Seules les erreurs de SYNTAXE (TS1xxx) bloquent : les erreurs de
+ * types preexistantes (TS2xxx d'imports non resolus, etc.) ne bloquent pas.
+ */
+function controlerTs(rel, texte, root) {
+  const tsc = trouverTsc(root);
+  if (!tsc) {
+    const b = equilibre(texte, '({[', ')}]');
+    return { ok: b.ok, controle: 'structurel',
+      detail: b.ok
+        ? 'structurel : parentheses/accolades equilibrees (aucun node_modules/.bin/tsc dans ce projet)'
+        : 'structurel : ' + b.raison };
+  }
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'e4-tsc-'));
+  const ext = extension(rel) === 'tsx' ? 'tsx' : 'ts';
+  const tmp = path.join(dir, 'x.' + ext);
+  try {
+    fs.writeFileSync(tmp, texte, 'utf8');
+    const args = ['--noEmit', '--noResolve', '--skipLibCheck', '--target', 'es2020'];
+    if (ext === 'tsx') args.push('--jsx', 'react-jsx');
+    args.push(tmp);
+    const r = spawnSync(tsc, args, { encoding: 'utf8', timeout: delai('SUDO_TSC_TIMEOUT_MS', 20000), cwd: dir,
+      shell: process.platform === 'win32' });
+    if (r.error || r.status === null) {
+      return { ok: true, controle: 'structurel',
+        detail: 'structurel : tsc present mais n a pas repondu dans le delai borne' };
+    }
+    const sortie = String((r.stdout || '') + '\n' + (r.stderr || ''));
+    const erreurs = sortie.split('\n').filter((l) => /error TS1\d{3}:/.test(l));
+    const autres = sortie.split('\n').filter((l) => /error TS\d{4,5}:/.test(l) && !/error TS1\d{3}:/.test(l));
+    if (erreurs.length) {
+      return { ok: false, controle: 'compilateur',
+        detail: 'tsc (syntaxe TS1xxx) : ' + erreurs[0].replace(/\s*\(.*?x\.(ts|tsx),/, ' l.').trim().slice(0, 160) };
+    }
+    return { ok: true, controle: 'compilateur',
+      detail: 'tsc : aucune erreur de syntaxe' + (autres.length ? ' (' + autres.length +
+        ' erreur(s) de types hors perimetre, non bloquantes)' : '') };
+  } finally {
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch (_) {}
+  }
+}
+
+/**
+ * `dart analyze` sur une copie temporaire. Ne bloquent que les erreurs de
+ * syntaxe : les "URI n'existe pas" d'un fichier isole ne sont pas des erreurs
+ * de syntaxe et ne doivent pas faire refuser une edition valide.
+ */
+function controlerDart(texte) {
+  if (!dansPath('dart')) {
+    const b = equilibre(texte, '({[', ')}]');
+    return { ok: b.ok, controle: 'structurel',
+      detail: b.ok ? 'Dart : structurel (dart absent du PATH)' : 'Dart : ' + b.raison };
+  }
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'e4-dart-'));
+  const tmp = path.join(dir, 'x.dart');
+  try {
+    fs.writeFileSync(tmp, texte, 'utf8');
+    const r = spawnSync('dart', ['analyze', '--no-fatal-warnings', '--no-fatal-infos', tmp],
+      { encoding: 'utf8', timeout: delai('SUDO_DART_TIMEOUT_MS', 30000), cwd: dir });
+    if (r.error || r.status === null) {
+      return { ok: true, controle: 'structurel',
+        detail: 'structurel : dart analyze n a pas repondu dans le delai borne' };
+    }
+    const lignes = String((r.stdout || '') + '\n' + (r.stderr || '')).split('\n');
+    const erreurs = lignes.filter((l) => /^\s*error\s+-/.test(l) && /x\.dart/.test(l));
+    const syntaxe = erreurs.filter((l) => /syntax|expected|unexpected|unterminated|missing/i.test(l));
+    if (syntaxe.length) {
+      return { ok: false, controle: 'compilateur',
+        detail: 'dart analyze (syntaxe) : ' + syntaxe[0].trim().slice(0, 160) };
+    }
+    return { ok: true, controle: 'compilateur',
+      detail: 'dart analyze : aucune erreur de syntaxe' +
+        (erreurs.length ? ' (' + erreurs.length + ' erreur(s) hors syntaxe, non bloquantes)' : '') };
+  } finally {
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch (_) {}
+  }
+}
+
 /**
  * Controle AVANT ecriture.
  * -> { ok, controle: 'parse'|'compilateur'|'structurel', detail }
  * Un controle structurel est ANNONCE comme tel : il n'est pas un compilateur.
  */
-function controlerSyntaxe(rel, texte) {
+function controlerSyntaxe(rel, texte, opt) {
   const ext = extension(rel);
   const t = normaliser(texte);
   if (ext === 'json') {
@@ -185,10 +301,8 @@ function controlerSyntaxe(rel, texte) {
     }
   }
   if (ext === 'ts' || ext === 'tsx') {
-    const b = equilibre(t, '({[', ')}]');
-    return { ok: b.ok, controle: 'structurel',
-      detail: b.ok ? 'structurel : parentheses/accolades equilibrees (aucun compilateur TS installe)'
-        : 'structurel : ' + b.raison };
+    // E4-3 : vrai tsc s'il est installe dans le projet, structurel sinon.
+    return controlerTs(rel, t, (opt && opt.root) || process.cwd());
   }
   if (ext === 'py') {
     const py = ['python3', 'python'].map((c) => ({ c, r: spawnSync(c, ['-c', 'import sys'], { timeout: 4000 }) }))
@@ -196,10 +310,12 @@ function controlerSyntaxe(rel, texte) {
     const tmp = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'e2-py-')), 'x.py');
     fs.writeFileSync(tmp, t, 'utf8');
     if (py) {
+      // E4-3 : py_compile (et non ast.parse) : c'est le vrai controle de
+      // compilation de reference, et il refuse ce qu'ast.parse refuse aussi.
       const r = spawnSync(py.c, ['-c',
-        'import ast,sys;ast.parse(open(sys.argv[1],encoding="utf-8").read())', tmp],
+        'import py_compile,sys;py_compile.compile(sys.argv[1],cfile=sys.argv[1]+"c",doraise=True)', tmp],
       { encoding: 'utf8', timeout: 10000 });
-      if (r.status === 0) return { ok: true, controle: 'compilateur', detail: py.c + ' ast.parse : OK' };
+      if (r.status === 0) return { ok: true, controle: 'compilateur', detail: py.c + ' py_compile : OK' };
       return { ok: false, controle: 'compilateur',
         detail: 'python : ' + String(r.stderr || '').split('\n').filter((l) => l.trim()).slice(-1)[0].slice(0, 160) };
     }
@@ -233,9 +349,7 @@ function controlerSyntaxe(rel, texte) {
     return { ok: b.ok, controle: 'structurel', detail: b.ok ? 'CSS : accolades equilibrees' : 'CSS : ' + b.raison };
   }
   if (ext === 'dart') {
-    const b = equilibre(t, '({[', ')}]');
-    return { ok: b.ok, controle: 'structurel',
-      detail: b.ok ? 'Dart : structurel (dart analyze non lance ici)' : 'Dart : ' + b.raison };
+    return controlerDart(t);
   }
   return { ok: true, controle: 'aucun', detail: 'extension non couverte : aucune verification possible' };
 }
@@ -269,7 +383,7 @@ function appliquerBloc(bloc, opt) {
 
   if (b.type === 'fichier') {
     const avant = existant.ok ? existant.texte : null;
-    const ctrl = doitVerifier ? controlerSyntaxe(b.chemin, b.contenu) : { ok: true, controle: 'desactive', detail: '' };
+    const ctrl = doitVerifier ? controlerSyntaxe(b.chemin, b.contenu, { root: root }) : { ok: true, controle: 'desactive', detail: '' };
     if (!ctrl.ok) {
       return { statut: 'echec_syntaxe', detail: ctrl.detail, controle: ctrl.controle,
         rollback: avant === null ? 'aucun fichier ecrit' : 'fichier inchange (rien n a ete ecrit)' };
@@ -307,7 +421,7 @@ function appliquerBloc(bloc, opt) {
       return { statut: 'approbation_requise', detail: loc.message + ' : approbation explicite exigee avant ecriture',
         diff: diff, controle: 'non ecrit' };
     }
-    const ctrl = doitVerifier ? controlerSyntaxe(b.chemin, nouveauTexte) : { ok: true, controle: 'desactive', detail: '' };
+    const ctrl = doitVerifier ? controlerSyntaxe(b.chemin, nouveauTexte, { root: root }) : { ok: true, controle: 'desactive', detail: '' };
     if (!ctrl.ok) {
       return { statut: 'echec_syntaxe', detail: ctrl.detail, controle: ctrl.controle,
         rollback: 'fichier inchange (controle avant ecriture)', diff: diff };
@@ -346,5 +460,6 @@ function appliquerBlocs(blocs, opt) {
 
 module.exports = {
   lire, dansRacine, localiser, remplacer, diffMarque, controlerSyntaxe,
+  trouverTsc, controlerTs, controlerDart,
   appliquerBloc, appliquerBlocs, normaliser, extension, sansIndentation,
 };
