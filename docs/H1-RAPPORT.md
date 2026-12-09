@@ -41,8 +41,8 @@ de 27 s parce que `backend.exe` a perdu 187 paquets (voir A). Le job 02
 747 s sur trois executions) sont la variance de l'installation des roues
 Python sur le runner ; rien dans 02 n'a ete modifie par ce lot.
 
-Total local : `node backend/tests/run-all.js` -> **101 suites, 0 failed, 240 s**
-(avant : 100 suites, 0 failed, 244 s). **Aucune suite supprimee, aucune
+Total local : `node backend/tests/run-all.js` -> **101 suites, 0 failed, 230 s**
+(relance apres le rapport : 3 min 50 ; avant : 100 suites, 0 failed, 244 s). **Aucune suite supprimee, aucune
 affaiblie** ; une suite ajoutee : `backend/tests/test-h1-durcissement.js`
 (37 controles, environ 2 s).
 
