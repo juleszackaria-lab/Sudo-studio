@@ -1,10 +1,24 @@
 # H1 - DURCISSEMENT ET DETTE TECHNIQUE : RAPPORT
 
 Date : 2026-12-09
-`main` de `Sudo-studio` = **`006a44336881cce4a764c9cb5badcba4215daebe`**
-`main` du packager = **`76da34a`** (epingles ecrites par `scripts/pin.js`)
-CI sur le commit livre : `00` OK `48353406240` | `01` OK `48353410839` | `02` OK `48353416436`
-Paquet : run **`48356035591`** (workflow 03)
+`main` de `Sudo-studio` = **`769f41962da9d34f280d6109143b3b37bbb0e991`**
+`main` du packager = **`a2b545c`** (epingles ecrites par `scripts/pin.js`)
+CI sur le commit livre : `00` OK `48359575230` | `01` OK `48359576482` | `02` OK `48359580576`
+Paquet : run **`48362722942`** (workflow 03, **success**, 29,1 min)
+
+| Element | Valeur |
+|---|---|
+| Installateur | **373 773 511 o**, artefact `16315281430` |
+| SHA256 complet installateur | **`93a7b10bdeae60c10a4ff85d4a6ba0453e5d05344ce149c650fd7517ebc99826`** |
+| Portable | **425 309 219 o**, artefact `16315326664` |
+| SHA256 complet portable | **`524e541052eb9b1e8fb9cfc1d120152bbcca72f3ea1b12150ce5cdce492a1276`** |
+| Manifeste | `5.0.0` (source **version.json**), `ss=769f419`, backend `run48359576482`, runtime `run48359580576` |
+| Fumee (produit installe) | **`GATE RESULT: SUCCESS (22 checks, 3 skipped)`**, panneaux **16/16**, `exthostErrs=0`, `n_ctx=4096`, installation pristine 2810 fichiers, desinstallation propre |
+| Sources uniques au paquet | `[H1-E][OK] keygen = editions.json (3 editions)` ; `[H1-E][OK] installer.iss = version.json` |
+
+Taille du paquet : installateur **380 987 314 -> 373 773 511 o** (-7,2 Mo) et
+portable **440 335 566 -> 425 309 219 o** (-15,0 Mo) - effet direct de A
+(`backend.exe` 31,9 -> 17,2 Mo).
 
 Chaque point de l'audit est traite dans l'ordre demande : **verdict d'abord**
 (confirme / infirme / partiel), **preuve**, puis correction et verification.
@@ -15,17 +29,17 @@ Chaque point de l'audit est traite dans l'ordre demande : **verdict d'abord**
 
 | Workflow | Avant (`4cb5e4a`) | Apres (`006a443`) | Ecart |
 |---|---|---|---|
-| `00` Test suite | `47699874719` = **311 s** | `48353406240` = **308 s** | **-3 s** |
-| `01` Backend EXE | `47700504224` = **97 s** | `48353410839` = **70 s** | **-27 s** |
-| `02` Runtime | `47700506351` = 664 s | `48353416436` = **721 s** | +57 s (voir note) |
+| `00` Test suite | `47699874719` = **311 s** | `48359575230` = **304 s** | **-7 s** |
+| `01` Backend EXE | `47700504224` = **97 s** | `48359576482` = **68 s** | **-29 s** |
+| `02` Runtime | `47700506351` = 664 s | `48359580576` = **747 s** | +83 s (voir note) |
 
 Budget demande : **au plus une minute ajoutee, en tout**. Le travail en ajoute
 **zero** : le job 00 - celui qui porte les suites - est plus rapide
 qu'avant malgre une suite de plus (101 contre 100). Le job 01 est plus court
 de 27 s parce que `backend.exe` a perdu 187 paquets (voir A). Le job 02
-(runtime Python) ne touche pas au code de ce lot : ses 57 s d'ecart sont la
-variance de l'installation des roues Python sur le runner (deux executions du
-meme commit donnent 664 s puis 721 s ; rien dans 02 n'a ete modifie).
+(runtime Python) ne touche pas au code de ce lot : ses ecarts (664 s, 721 s,
+747 s sur trois executions) sont la variance de l'installation des roues
+Python sur le runner ; rien dans 02 n'a ete modifie par ce lot.
 
 Total local : `node backend/tests/run-all.js` -> **101 suites, 0 failed, 240 s**
 (avant : 100 suites, 0 failed, 244 s). **Aucune suite supprimee, aucune
@@ -341,7 +355,8 @@ exact, refus si l'un manque, reecriture des trois valeurs, **essai a blanc par
 defaut**, `-Write` pour appliquer. Documente dans le `README.md` du packager
 (cree) et `docs/REPOS.md`.
 
-**Verification** (le script a servi pour ce lot) :
+**Verification** (le script a servi pour ce lot, deux fois : la premiere
+epingle a ete refusee par la fumee du paquet, voir plus bas) :
 
 ```
 $ node scripts/pin.js
@@ -391,6 +406,36 @@ ok - G3 aucun workflow n appelle un script archive
 `run-all` rejoue apres le deplacement : **101 suites, 0 failed** (240 s).
 
 ---
+
+## Trois echecs reels rencontres pendant ce lot (et corriges)
+
+Un rapport qui ne montre que le vert ne vaut rien. Les trois controles suivants
+ont **rougi**, et chacun a appris quelque chose :
+
+1. **Workflow 01, run `48352465810`** : `Cannot find module
+   ...\backend\scripts\ci\sync-editions.js`. Le job 01 tourne avec
+   `working-directory: backend` ; mes deux controles rapides etaient appeles
+   avec un chemin depuis la racine. Corrige (`../scripts/ci/...`).
+2. **Workflow 01, run `48352721794`** :
+   `[FAIL] backend\editions.json diverge de editions.json` alors que le
+   contenu etait identique : `git checkout` en **CRLF** sous Windows. La
+   comparaison est maintenant neutre sur les fins de ligne. La CI avait raison
+   de refuser un " c'est identique " non verifie.
+3. **Fumee du paquet, run `48356035591`** :
+   `P46-4 panels 0/16, exthostErrs=1`, journal de l'hote d'extension :
+   `Error: Cannot find module '../../../editions.json'`. L'extension " live "
+   du paquet ne copie que `extension.js`, `package.json` et `src/` : la copie
+   de `editions.json` placee a la racine de l'extension n'existait donc pas
+   dans le paquet, et l'activation echouait. Corrige : la table vit **dans
+   `sudo-ai-extension/src/`**, et un test (E9) simule cette mise en page pour
+   que le piege ne revienne pas. Le paquet final a 16/16 panneaux.
+
+**Note honnete sur le run de paquet final `48362722942`** : il est `success`,
+le portail bloquant `GATE RESULT: SUCCESS (22 checks, 3 skipped)` est vert,
+mais le job **best-effort** " P35 panel render " a echoue sur l'etape
+`start.bat PHASE 5 + hidden launch`. C'est l'intermittent deja documente en
+E3-1/E3-2 (rouge puis vert sans changement de code, jamais reproduit) ; il ne
+bloque pas la publication et n'est pas corrige ici faute de trace exploitable.
 
 ## H. Non traite (comme demande)
 
