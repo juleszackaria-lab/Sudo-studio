@@ -48,10 +48,10 @@ jobs:
           Write-Host "[OK] bin ajoute (seule modification faite par la CI)"
 
       - name: Table des editions identique (source unique)
-        run: node scripts/ci/sync-editions.js --check
+        run: node ../scripts/ci/sync-editions.js --check
 
       - name: Aucune dependance cloud/analyse en production
-        run: node scripts/ci/check-deps-blacklist.js
+        run: node ../scripts/ci/check-deps-blacklist.js
 
       - name: Build backend.exe
         run: pkg package.json --targets node18-win-x64 --output backend.exe
