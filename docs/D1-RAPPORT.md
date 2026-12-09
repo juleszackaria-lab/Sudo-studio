@@ -168,6 +168,23 @@ k8s/contexts (kubectl absent)    -> 200  kubectl indisponible ou sans contexte
 deploiement sans politique       -> 400  net_policy_refused (fichier net_policy.json absent)
 ```
 
+### 2.4 bis Edition : sans licence, rien ne s'execute
+
+Backend demarre **sans** licence (edition Community), jeton local de cette
+installation :
+
+```
+community sans licence, /api/devops/tools  -> 403
+{"error":"Necessite l'edition Team","feature":"devops","edition":"community","need":"team"}
+POST /api/devops/generate                  -> 403
+{"error":"Necessite l'edition Team","feature":"devops","edition":"community","need":"team"}
+```
+
+Les routes DevOps (anciennes et nouvelles) sont derriere **un seul** point de
+passage d'edition (`router.use('/api/devops', verifyToken, requireFeature('devops'))`),
+et CI/CD derriere `guardFeature('cicd')` (Enterprise). Verifie aussi par le test
+I1 (une seule occurrence de `requireFeature('devops')`).
+
 ### 2.5 Edition, paquet, panneau
 
 ```
