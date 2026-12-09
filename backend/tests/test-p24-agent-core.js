@@ -614,11 +614,12 @@ t('G1', 'tools registered (P25), permissions ask-mutating', async () => {
       'format_project', 'gen_check', 'gen_phase', 'gen_report', 'gen_restore', 'gen_start',
       'git_branch', 'git_commit', 'git_diff', 'git_status', 'glob', 'grep', 'license_status',
       'list', 'logs_read', 'mcp_call', 'mkdir', 'mkignore', 'patch', 'project_analysis_read',
-      'project_analysis_run', 'read', 'rename', 'reply', 'rerun_failed_test', 'run_tests',
-      'runtime_status', 'sdk', 'search_replace', 'secaudit', 'security_audit_read',
-      'security_audit_run', 'skill', 'skill_load', 'subagent', 'task', 'todo', 'write'];
+      'project_analysis_run', 'read', 'rename', 'rename_symbol', 'reply', 'rerun_failed_test',
+      'run_tests', 'runtime_status', 'sdk', 'search_replace', 'secaudit',
+      'security_audit_read', 'security_audit_run', 'skill', 'skill_load', 'subagent', 'task',
+      'todo', 'write'];
     assert(JSON.stringify(names) === JSON.stringify(expected), 'tool names: ' + names.join(','));
-    assert(names.length === 68, 'registry size: ' + names.length);
+    assert(names.length === 69, 'registry size: ' + names.length);
     for (const x of tl.body.tools) assert(!('handler' in x), 'handler leaked');
     const pm = await httpJson(hs.port, a.token, 'GET', '/permissions');
     assert(pm.status === 200 && pm.body.mode === 'ask-mutating', 'permissions mode');

@@ -25,7 +25,7 @@ const MUTATING_ASK = ['write', 'edit', 'patch', 'bash', 'undo', 'mcp', 'delete',
   'mcp_call',
   // E4-6 : capacites du projet qui ECRIVENT ou EXECUTENT demandent l'accord.
   'run_tests', 'rerun_failed_test', 'format_project', 'git_commit', 'search_replace',
-  'dep_add', 'dep_remove'];
+  'dep_add', 'dep_remove', 'rename_symbol'];
 // P62-D5: copier le projet vers un dossier voisin est une ECRITURE hors du
 // projet ouvert : elle demande toujours une approbation explicite.
 MUTATING_ASK.push('copy_project');

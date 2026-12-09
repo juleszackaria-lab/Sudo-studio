@@ -33,6 +33,7 @@ const guided = require('./guided');
 const edit = require('./editReliable');
 const verify = require('./verifyLoop');
 const transaction = require('./transaction');
+const symbolIndex = require('./symbolIndex'); // E4-7 : index lexical du projet
 const stateDir = require('./stateDir');
 
 // --------------------------------------------------------------- registre
@@ -200,6 +201,19 @@ function textePlan(plan) {
 
 // --------------------------------------------------------------- fiche par fichier
 const DESC_MAX_TOKENS = 4;
+
+/**
+ * E4-7 : signatures utiles tirees de l INDEX DU PROJET (pas seulement des
+ * fichiers deja faits). Repli sur l ancien comportement si l index echoue.
+ * -> lignes 'fichier : sym1, sym2' (bornees a 6).
+ */
+function signaturesIndex(root, opts) {
+  const o = opts || {};
+  try {
+    const idx = symbolIndex.construire(root, {});
+    return symbolIndex.signaturesUtiles(idx, { chemin: o.chemin, exigences: o.exigences });
+  } catch (_) { return null; }
+}
 
 /** Signatures des fichiers voisins deja crees : exports et fonctions. */
 function signatures(root, fichiersFaits, sauf) {
@@ -394,9 +408,14 @@ async function executer(opts) {
     const exigencesDuFichier = (f.exigences || []).map((id) => (etat.exigences.find((e) => e.id === id) || {}))
       .filter((e) => e.id);
     const fait = etat.fichiers.filter((x) => x.statut === 'fait').map((x) => x.chemin);
+    // E4-7 : signatures de TOUT le projet (index lexical), pas seulement des
+    // fichiers deja faits ; repli sur l ancien calcul si l index est vide.
+    const exigencesTexte = exigencesDuFichier.map((e) => String(e.texte || '')).join(' ');
+    const sigsIndex = signaturesIndex(root, { chemin: f.chemin, exigences: exigencesTexte });
+    const sigs = (sigsIndex && sigsIndex.length) ? sigsIndex : signatures(root, fait, f.chemin);
     const ficheCourante = fiche({
       chemin: f.chemin, role: f.role, exigences: exigencesDuFichier,
-      signatures: signatures(root, fait, f.chemin), conventions: analyse.conventions || [],
+      signatures: sigs, conventions: analyse.conventions || [],
       nCtx: o.nCtx || 4096,
     });
     let okFichier = false;

@@ -133,6 +133,19 @@ function reconnaitre(prompt) {
     return { handled: false };
   }
 
+  // 4bis. renommer un symbole dans tout le projet (E4-7)
+  if (/\brenomme|renommer|renommez|rename\b/.test(t) && !/\b(fichier|file|dossier|folder)\b/.test(t)) {
+    const paires = [/\brenomme(?:r|z)?\s+(?:le\s+)?(?:symbole\s+)?([A-Za-z_$][\w$]*)\s+en\s+([A-Za-z_$][\w$]*)/i,
+      /\brename\s+(?:the\s+)?(?:symbol\s+)?([A-Za-z_$][\w$]*)\s+(?:to|into|as)\s+([A-Za-z_$][\w$]*)/i];
+    for (const re of paires) {
+      const m = re.exec(brut);
+      if (m) return { handled: true, tool: 'rename_symbol',
+        args: { de: m[1], vers: m[2], apply: true }, ecrit: true, intention: 'rename_symbol' };
+    }
+    return question('Renommer quel symbole, et en quoi ? (ex. "renomme calcTotal en somme")',
+      'rename_symbol');
+  }
+
   // 5. chercher-remplacer
   if (/\b(remplace|remplacer|remplacez|replace|cherche|chercher|search)\b/.test(t) &&
       /\b(remplace|remplacer|remplacez|replace)\b/.test(t)) {

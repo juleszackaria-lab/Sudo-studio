@@ -189,6 +189,17 @@ const CAPABILITIES = [
       'installation, aucun acces reseau ; sans nom : question',
   },
   {
+    id: 'rename_symbol', libelle: 'Renommer un symbole dans tout le projet',
+    tool: 'rename_symbol',
+    phrases: ['renomme le symbole <ancien> en <nouveau>', 'renommer le symbole <ancien> en <nouveau>',
+      'renomme <ancien> en <nouveau> dans tout le projet',
+      'rename symbol <old> to <new>', 'rename <old> to <new> across the project'],
+    params: [{ nom: 'de', obligatoire: true }, { nom: 'vers', obligatoire: true }],
+    handler: 'tool:rename_symbol', approbation: 'toujours', edition: 'toutes',
+    resultat: 'APERCU complet (fichiers, occurrences, declarations) avant toute ecriture ; ' +
+      'ecriture en transaction tout-ou-rien verifiee par hash ; collision de nom = refus',
+  },
+  {
     id: 'dep_remove', libelle: 'Retirer une dependance du manifeste',
     tool: 'dep_remove',
     phrases: ['retire la dependance <paquet>', 'enleve la dependance <paquet>',

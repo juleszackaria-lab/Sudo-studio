@@ -31,6 +31,7 @@ const bizMod = require('./biz');
 const platformMod = require('./platform');
 const quotas = require('./quotas'); // E4-5 : quotas de session (fichier de donnees)
 const projectOps = require('./projectOps'); // E4-6 : capacites deterministes du projet
+const symbolIndex = require('./symbolIndex'); // E4-7 : index de symboles + renommage
 const PROC_QUOTA_LIBERES = new Set(); // E4-5 : processus deja rendus au quota // P59-A: platform bridge (audit, analyse, devops, doctor, logs...)
 
 const MAX_READ_BYTES = 1024 * 1024;
@@ -1243,6 +1244,7 @@ const TOOLS = {
   search_replace: { description: 'Chercher-remplacer dans le projet : apercu complet ; ecriture seulement avec apply=true (transaction tout-ou-rien).', danger: 'write', mutating: true, pathArg: 'cwd', defDir: '.', handler: hSearchReplace },
   dep_add: { description: 'Ajoute une dependance au MANIFESTE (aucune installation, aucun reseau).', danger: 'write', mutating: true, pathArg: 'cwd', defDir: '.', handler: hDepAdd },
   dep_remove: { description: 'Retire une dependance du MANIFESTE (aucune installation, aucun reseau).', danger: 'write', mutating: true, pathArg: 'cwd', defDir: '.', handler: hDepRemove },
+  rename_symbol: { description: 'Renomme un symbole dans TOUT le projet : apercu complet ; ecriture seulement avec apply=true (transaction tout-ou-rien).', danger: 'write', mutating: true, pathArg: 'cwd', defDir: '.', handler: hRenameSymbol },
   reply: { description: 'Reponse finale (termine le tour, sans modification).', danger: 'read', mutating: false, pathArg: null, defDir: null, handler: hReply },
   done: { description: 'Tache terminee (termine le tour, sans modification).', danger: 'read', mutating: false, pathArg: null, defDir: null, handler: hDone },
   // P65-E: delegation deterministe (orchestrateur -> executant -> verificateur).
@@ -1281,7 +1283,8 @@ const EXT_TOOLS = ['extensions_list', 'extensions_describe', 'skill_load', 'mcp_
 // surface par defaut garde le contrat par PROFIL inchange (13 / 30 / 35) et
 // evite qu'un petit modele choisisse "run_tests" a la place du moteur.
 const PROJET_TOOLS = ['run_tests', 'rerun_failed_test', 'format_project', 'git_status',
-  'git_diff', 'git_branch', 'git_commit', 'search_replace', 'dep_add', 'dep_remove'];
+  'git_diff', 'git_branch', 'git_commit', 'search_replace', 'dep_add', 'dep_remove',
+  'rename_symbol'];
 const EXT_MIN_CTX = 8192;
 
 function toOpenAISchema(profile, ctxTokens, opts) {
@@ -1734,6 +1737,33 @@ async function hSearchReplace(ctx, args, resolved) {
   return { ok: true, summary: 'remplacement applique : ' + r.modifies.length + ' fichier(s), ' +
     r.total + ' occurrence(s), transaction validee', data: r,
     modified: r.modifies.slice(), created: [] };
+}
+
+async function hRenameSymbol(ctx, args, resolved) {
+  const root = ctx.root;
+  const a = args || {};
+  if (a.apply !== true) {
+    const ap = symbolIndex.apercuRenommage(root, a);
+    if (!ap.ok) return { ok: false, code: ap.ambigu ? 'ambiguous' : 'rename_refused',
+      error: 'renommage : ' + ap.raison, data: ap };
+    const lignes = ['apercu du renommage "' + ap.de + '" -> "' + ap.vers + '" : ' + ap.total +
+      ' occurrence(s) dans ' + ap.fichiers.length + ' fichier(s) sur ' + ap.examines +
+      ' examine(s) - AUCUNE ECRITURE.'];
+    for (const f of ap.fichiers.slice(0, 20)) {
+      lignes.push('  ' + f.chemin + ' (' + f.occurrences + ')');
+      for (const l of f.lignes.slice(0, 3)) lignes.push('    l.' + l.ligne + ' : ' + l.extrait);
+    }
+    if (ap.declarations.length) {
+      lignes.push('  declarations : ' + ap.declarations.map((d) => d.fichier + ':' + d.ligne).join(', '));
+    }
+    return { ok: true, summary: lignes[0], output: lignes.join('\n'),
+      data: { apercu: ap, ecrites: false } };
+  }
+  const r = symbolIndex.appliquerRenommage(root, a);
+  if (!r.ok) return { ok: false, code: 'rename_failed', error: 'renommage : ' + r.raison, data: r };
+  return { ok: true, summary: 'renommage "' + r.de + '" -> "' + r.vers + '" applique : ' +
+    r.modifies.length + ' fichier(s), ' + r.occurrences + ' occurrence(s), transaction validee',
+    data: r, modified: r.modifies.slice(), created: [] };
 }
 
 async function hDepAdd(ctx, args, resolved) {
