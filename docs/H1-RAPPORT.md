@@ -1,7 +1,9 @@
 # H1 - DURCISSEMENT ET DETTE TECHNIQUE : RAPPORT
 
 Date : 2026-12-09
-`main` de `Sudo-studio` = **`769f41962da9d34f280d6109143b3b37bbb0e991`**
+`main` de `Sudo-studio` = **`700e127`** apres ce rapport ; le **paquet livre** a ete
+construit sur **`769f41962da9d34f280d6109143b3b37bbb0e991`** (les commits suivants
+ne touchent que ce rapport).
 `main` du packager = **`a2b545c`** (epingles ecrites par `scripts/pin.js`)
 CI sur le commit livre : `00` OK `48359575230` | `01` OK `48359576482` | `02` OK `48359580576`
 Paquet : run **`48362722942`** (workflow 03, **success**, 29,1 min)
