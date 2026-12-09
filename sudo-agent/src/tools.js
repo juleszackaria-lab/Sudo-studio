@@ -28,7 +28,9 @@ const mcpMod = require('./mcp');
 const execMod = require('./exec');
 const genMod = require('./gen');
 const bizMod = require('./biz');
-const platformMod = require('./platform'); // P59-A: platform bridge (audit, analyse, devops, doctor, logs...)
+const platformMod = require('./platform');
+const quotas = require('./quotas'); // E4-5 : quotas de session (fichier de donnees)
+const PROC_QUOTA_LIBERES = new Set(); // E4-5 : processus deja rendus au quota // P59-A: platform bridge (audit, analyse, devops, doctor, logs...)
 
 const MAX_READ_BYTES = 1024 * 1024;
 const MAX_READ_LINES = 2000;
@@ -361,6 +363,9 @@ async function hGrep(ctx, args, resolved) {
 
 async function hAppend(ctx, args, resolved) {
   if (typeof args.content !== 'string' || !args.content) return { ok: false, code: 'bad_args', error: 'append: content (string non vide) requis.' };
+  const qa2 = quotas.noterEcriture(args.content.length);
+  if (!qa2.ok) return { ok: false, code: 'quota', error: qa2.error, aborted: true,
+    motif: qa2.motif, valeurAtteinte: qa2.valeurAtteinte, limite: qa2.limite };
   if (args.content.length > 2 * 1024 * 1024) return { ok: false, code: 'too_big', error: 'append: contenu trop volumineux.' };
   const r = resolved;
   if (!r.ok) return { ok: false, code: r.code, error: 'append refuse: ' + r.reason };
@@ -479,6 +484,9 @@ async function hCopyProject(ctx, args, resolved) {
 
 async function hWrite(ctx, args, resolved) {
   if (typeof args.content !== 'string') return { ok: false, code: 'bad_args', error: 'write: content (string) requis.' };
+  const qw = quotas.noterEcriture(args.content.length);
+  if (!qw.ok) return { ok: false, code: 'quota', error: qw.error, aborted: true,
+    motif: qw.motif, valeurAtteinte: qw.valeurAtteinte, limite: qw.limite };
   if (args.content.length > 2 * 1024 * 1024) return { ok: false, code: 'too_big', error: 'write: contenu trop volumineux.' };
   const r = resolved;
   if (!r.ok) return { ok: false, code: r.code, error: 'write refuse: ' + r.reason };
@@ -553,6 +561,10 @@ async function hEdit(ctx, args, resolved) {
   try { text = fs.readFileSync(r.abs, 'utf8'); } catch (_) { return richNotFound('edit', ctx, r, '.'); }
 
   const write = (next, note) => {
+    // E4-5 : les octets ecrits comptent pour le quota de session.
+    const qe = quotas.noterEcriture(next.length);
+    if (!qe.ok) return { ok: false, code: 'quota', error: qe.error, aborted: true,
+      motif: qe.motif, valeurAtteinte: qe.valeurAtteinte, limite: qe.limite };
     const diff = diffLines(text, next);
     try {
       const tmp = r.abs + '.tmp-' + process.pid;
@@ -704,7 +716,16 @@ async function hBash(ctx, args, resolved) {
   if (!st.isDirectory()) return { ok: false, code: 'not_dir', error: 'bash: pas un dossier.' };
   const asked = parseInt(args.timeoutMs, 10);
   const dflt = isControlCommand(command) ? controlTimeout() : BASH_DEFAULT_TIMEOUT;
-  const timeoutMs = Math.min(BASH_MAX_TIMEOUT, Math.max(1000, asked || dflt));
+  let timeoutMs = Math.min(BASH_MAX_TIMEOUT, Math.max(1000, asked || dflt));
+  // E4-5 : le quota de session borne la commande (jamais l'inverse).
+  const qc = quotas.avantCommande(timeoutMs);
+  if (!qc.ok) return { ok: false, code: 'quota', error: qc.error, aborted: true,
+    motif: qc.motif, valeurAtteinte: qc.valeurAtteinte, limite: qc.limite };
+  if (qc.timeoutMs) timeoutMs = Math.min(timeoutMs, qc.timeoutMs);
+  const qp = quotas.avantProcessus();
+  if (!qp.ok) return { ok: false, code: 'quota', error: qp.error, aborted: true,
+    motif: qp.motif, valeurAtteinte: qp.valeurAtteinte, limite: qp.limite };
+  quotas.noterProcessus();
   const mod = p8();
   let env = mod ? mod.filterSpawnEnv(process.env).env : filterEnvFallback(process.env);
   // P70-F (bug V5) : PATH relu a chaque tour (registre machine + utilisateur),
@@ -726,6 +747,15 @@ async function hBash(ctx, args, resolved) {
     const finish = (res) => {
       if (settled) return; settled = true;
       try { clearTimeout(timer); } catch (_) {}
+      quotas.libererProcessus();
+      const qa = quotas.apresCommande(Date.now() - t0);
+      if (!qa.ok) {
+        // la duree depasse le quota : la commande est deja finie, mais la
+        // session s'arrete et le resultat le DIT (aucun succes silencieux).
+        resolve({ ok: false, code: 'quota', error: qa.error, aborted: true,
+          motif: qa.motif, valeurAtteinte: qa.valeurAtteinte, limite: qa.limite });
+        return;
+      }
       resolve(res);
     };
     try {
@@ -787,11 +817,18 @@ async function hExecStart(ctx, args, resolved) {
   let st = null;
   try { st = fs.statSync(r.abs); } catch (_) { return { ok: false, code: 'not_found', error: 'exec_start: dossier introuvable.' }; }
   if (!st.isDirectory()) return { ok: false, code: 'not_dir', error: 'exec_start: pas un dossier.' };
+  // E4-5 : quota de processus enfants simultanes.
+  const qp2 = quotas.avantProcessus();
+  if (!qp2.ok) return { ok: false, code: 'quota', error: qp2.error, aborted: true,
+    motif: qp2.motif, valeurAtteinte: qp2.valeurAtteinte, limite: qp2.limite };
+  quotas.noterProcessus();
   const started = execMod.startProc({ command, cwd: r.abs, timeoutMs: args.timeoutMs, label: args.label });
-  if (!started.ok) return { ok: false, code: started.code, error: 'exec_start: ' + started.error };
+  if (!started.ok) { quotas.libererProcessus(); return { ok: false, code: started.code, error: 'exec_start: ' + started.error }; }
   if (ctx.log) {
     try { ctx.log.info('exec start', { id: started.id, pid: started.pid, cmd: maskSecrets(command).slice(0, 200) }, ctx.corr); } catch (_) {}
   }
+  // E4-5 : ce processus appartient a la session -> il tombe avec elle.
+  if (ctx.sessionKill) ctx.sessionKill.push(() => { try { execMod.stopProc(started.id); } catch (_) {} });
   return { ok: true, data: { id: started.id, pid: started.pid }, summary: 'processus demarre (' + started.id + ').' };
 }
 
@@ -799,6 +836,11 @@ async function hExecPoll(ctx, args) {
   const id = args.id;
   if (!execMod.validId(id)) return { ok: false, code: 'bad_args', error: 'exec_poll: id requis.' };
   const p = execMod.pollProc(id);
+  // E4-5 : un processus suivi qui n'existe plus rend son jeton de quota.
+  if (PROC_QUOTA_LIBERES.has(id) === false && (p.running === false || p.code === 'unknown_proc')) {
+    PROC_QUOTA_LIBERES.add(id);
+    quotas.libererProcessus();
+  }
   if (!p.ok && (p.code === 'bad_args' || p.code === 'unknown_proc')) return { ok: false, code: p.code, error: 'exec_poll: ' + p.error };
   const fresh = (p.out || '') + (p.err ? '\n[stderr]\n' + p.err : '');
   const data = { id, running: p.running, out: p.out || '', err: p.err || '', outBytes: p.outBytes, errBytes: p.errBytes,
@@ -1564,6 +1606,21 @@ async function executeTool(ctx, toolName, args, opts) {
   // allowlist first, then the standard permission system, then the call.
   if (typeof toolName === 'string' && toolName.indexOf('mcp__') === 0) {
     return executeMcpTool(ctx, toolName, args, opts, t0);
+  }
+  // E4-5 : a l'arret de la session, tout l'arbre doit tomber : les tueurs
+  // enregistres par ce contexte (bash, exec_start) sont appeles.
+  if (ctx && !ctx._quotaHook && Array.isArray(ctx.sessionKill)) {
+    ctx._quotaHook = true;
+    quotas.abonnerArret(() => {
+      for (const k of ctx.sessionKill) { try { k(); } catch (_) {} }
+    });
+  }
+  // E4-5 : session deja arretee par un quota -> plus aucun outil ne s'execute.
+  const qGlob = quotas.verifier();
+  if (!qGlob.ok) {
+    recordCall(ctx, toolName, args, false, 'quota', Date.now() - t0, qGlob.error);
+    return { status: 'error', reason: qGlob.error, code: 'quota', aborted: true,
+      motif: qGlob.motif, valeurAtteinte: qGlob.valeurAtteinte, limite: qGlob.limite };
   }
   const def = TOOLS[toolName];
   if (!def) return { status: 'error', reason: 'outil inconnu : ' + String(toolName).slice(0, 40), code: 'unknown_tool' };

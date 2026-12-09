@@ -18,6 +18,7 @@ const { probeProvider, streamChat, chatOnce, waitForRuntime, runtimeDeadline, co
 const { classifyAction } = require('./intent');
 const smallpath = require('./smallpath'); // P67-B4: actions deterministes + protocole texte
 const { executeTool, toOpenAISchema, ensureSeriesCheckpoint, saveRunSidecar } = require('./tools');
+const quotas = require('./quotas'); // E4-5 : quotas de session (fichier de donnees)
 // P65-B: reglages HISTORIQUES du moteur, nommes. Un profil de capacite les
 // remplace quand le modele est CONNU du manifeste ; sinon ce sont ces valeurs
 // exactes qui partent (aucun changement de comportement a l'aveugle).
@@ -873,9 +874,33 @@ async function runTurn(opts) {
   const _root = (opts.toolsCtx && opts.toolsCtx.root) || sessionNow.projectRoot || null;
   const _gitBefore = gitStatusOf(_root);
   if (log) { try { log.info('git statut avant', { session: sessionId, kind: _gitBefore.kind, count: _gitBefore.count || 0, sample: (_gitBefore.sample || []).join(' | ') }, corr); } catch (_) {} }
+  // E4-5 : une session de quotas par tour, reglee par sudo-agent/data/quotas.json
+  // (surchargeable par l'administrateur via SUDO_AGENT_QUOTAS_FILE).
+  try {
+    const qs = quotas.ouvrir({ root: _root || process.cwd() });
+    if (log && qs.avertissements && qs.avertissements.length) {
+      try { log.warn('quotas de session', { fichier: qs.fichier, avertissements: qs.avertissements.join(' | ').slice(0, 300) }, corr); } catch (_) {}
+    }
+  } catch (e) {
+    if (log) { try { log.warn('quotas indisponibles', { error: String((e && e.message) || e).slice(0, 120) }, corr); } catch (_) {} }
+  }
   const _after = (res) => {
     const g = gitStatusOf(_root);
     if (log) { try { log.info('git statut apres', { session: sessionId, kind: g.kind, count: g.count || 0, delta: (g.count || 0) - (_gitBefore.count || 0), sample: (g.sample || []).join(' | ') }, corr); } catch (_) {} }
+    // E4-5 : le tour rend l'etat des quotas. Un depassement donne le statut
+    // ANNULE avec le motif nomme et la valeur atteinte (jamais un "arrete" muet).
+    try {
+      const qe = quotas.etat();
+      if (qe && qe.active) {
+        res.quota = { statut: qe.statut, motif: qe.motif, valeurAtteinte: qe.valeurAtteinte,
+          limite: qe.limite, ms: qe.ms, octets: qe.octets, processusMax: qe.processusMax };
+        if (qe.statut === 'aborted') {
+          res.runStatus = 'ANNULE';
+          res.reason = quotas.messageArret(qe);
+        }
+      }
+      quotas.fermer();
+    } catch (_) {}
     return res;
   };
 
@@ -3551,6 +3576,24 @@ async function toolsTurn(base, session, toolsCtx) {
           }
         }
         let r = await executeTool(tctx, first.name, first.args, {});
+        // E4-5 : quota de session depasse -> arret de tout l'arbre, tout de suite.
+        if (r && (r.code === 'quota' || (r.data && r.data.code === 'quota'))) {
+          const qe = quotas.etat();
+          stopReason = 'quota';
+          stopDetail = (r.reason || (qe && qe.motif ? quotas.messageArret(qe) : 'quota de session depasse.'));
+          run.aborted = true;
+          runEntry.aborted = true;
+          try { journal('warn', 'quota de session depasse', { motif: qe && qe.motif,
+            valeur: qe && qe.valeurAtteinte, limite: qe && qe.limite }); } catch (_) {}
+          content = JSON.stringify({ ok: false, code: 'quota', error: stopDetail });
+          try { store.append(sessionId, { role: 'tool', tool_call_id: first.id || ('call-' + run.calls.length),
+            name: first.name, content }); } catch (_) {}
+          run.calls.push({ tool: first.name, target: String((first.args && first.args.file) || ''),
+            ok: false, code: 'quota', ms: 0, at: new Date().toISOString(), summary: stopDetail.slice(0, 300) });
+          try { onEvent({ type: 'tool.result', callId: first.id || 'x', tool: first.name,
+            ok: false, code: 'quota', ms: 0, summary: stopDetail.slice(0, 200) }); } catch (_) {}
+          break;
+        }
         // P61-8: cible introuvable -> resolution automatique (casse, nom
         // approche) ou liste UNE fois ; 2 echecs => cible abandonnee.
         if (r.status === 'error' && (r.code === 'not_found')) {
@@ -3915,6 +3958,13 @@ async function toolsTurn(base, session, toolsCtx) {
   if (strongVerdict) verdict = strongVerdict;
   if (!declared && stopReason && stopReason !== 'verify_failed') {
     verdict = { status: 'PARTIEL', reason: stopDetail || 'arret.', unresolved: verdict.unresolved };
+  }
+  // E4-5 : un depassement de quota est un ARRET, pas un echec ordinaire.
+  {
+    const qa = quotas.etat();
+    if (qa && qa.active && qa.statut === 'aborted') {
+      verdict = { status: 'ANNULE', reason: quotas.messageArret(qa), unresolved: verdict.unresolved };
+    }
   }
   // P49-2: honest ACTION verdict, model-independent: verified files win
   // over claims. TERMINE only with evidence; else AUCUNE MODIFICATION

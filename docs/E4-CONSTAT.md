@@ -146,7 +146,7 @@ tranche nocturne, aucune n'est necessaire ici.
 | E4-2 | PARTIEL (bancs ecrivent un JSON, aucune page derivee) | **FAIT** | `scripts/ci/bench-report.js` ; `docs/AGENT-BENCH.md` ; `backend/tests/test-e4-2.js` 23/0 |
 | E4-3 | PARTIEL (ts/tsx et dart seulement structurels) | **FAIT** | `sudo-agent/src/editReliable.js` : `trouverTsc`/`controlerTs`/`controlerDart`, py -> `py_compile` ; `backend/tests/test-e4-3.js` 27/0 |
 | E4-4 | ABSENT (ecritures conservees si un bloc sur N echoue) | **FAIT** | `sudo-agent/src/transaction.js` (debut/valider/restaurer/reprendre) ; `editReliable.appliquerBlocs` + `chantier.executer` ; `backend/tests/test-e4-4.js` 33/0 |
-| E4-5 | ABSENT (aucun quota de session) | a faire | - |
+| E4-5 | ABSENT (aucun quota de session) | **FAIT** | `sudo-agent/src/quotas.js` + `sudo-agent/data/quotas.json` ; `tools.js` (bash, write, append, edit, exec_start), `exec.js`, `loop.js` (statut ANNULE) ; `backend/tests/test-e4-5.js` 28/0 |
 
 Fait notable mesure pendant E4-2 : sur le banc deterministe (faux fournisseur),
 38/38 verifications disque sont vertes mais le moteur ne declare que
