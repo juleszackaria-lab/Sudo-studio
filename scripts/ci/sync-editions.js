@@ -30,6 +30,11 @@ const COPIES = [
   path.join(ROOT, 'sudo-ai-extension', 'editions.json'),
 ];
 
+// Comparaison INSENSIBLE aux fins de ligne : sur Windows, git checkout peut
+// convertir les copies en CRLF (core.autocrlf). Sans cela, la verification
+// echoue sur le runner alors que le contenu est identique - constate en CI.
+function lf(text) { return String(text == null ? '' : text).replace(/\r\n/g, '\n'); }
+
 function normalise(payload) {
   // On ne compare que ce qui compte : l'ordre et les caracteristiques.
   const order = Array.isArray(payload.order) ? payload.order.slice() : Object.keys(payload.editions || {});
@@ -55,14 +60,14 @@ function main() {
   for (const dest of COPIES) {
     const rel = path.relative(ROOT, dest);
     let current = null;
-    try { current = fs.readFileSync(dest, 'utf8'); } catch (_) { current = null; }
+    try { current = lf(fs.readFileSync(dest, 'utf8')); } catch (_) { current = null; }
     if (current === canon) { console.log('[OK] ' + rel + ' identique a editions.json'); continue; }
     if (check) {
       console.log('[FAIL] ' + rel + ' diverge de editions.json' + (current === null ? ' (fichier absent)' : ''));
       drift++;
       continue;
     }
-    fs.writeFileSync(dest, canon);
+    fs.writeFileSync(dest, canon, 'utf8');
     console.log('[ECRIT] ' + rel + ' regenere depuis editions.json');
   }
   if (check && drift > 0) {
