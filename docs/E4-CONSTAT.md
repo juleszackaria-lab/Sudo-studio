@@ -137,3 +137,19 @@ tranche nocturne, aucune n'est necessaire ici.
 * Les comportements proteges (moteur en processus enfant P69-C7, editReliable,
   jeton obligatoire, sandbox L1, echec ferme MCP, undo par hash, statuts
   fait/partiel/non_fait) ne sont pas modifies.
+
+## Mise a jour apres les lots (session E4-A)
+
+| Lot | Etat au constat (etape 0) | Etat apres travaux | Preuve |
+| --- | --- | --- | --- |
+| E4-1 | ABSENT (README annoncait 25 suites pour 102 reelles) | **FAIT** | `backend/tests/test-e4-1.js` 7/0 ; `listeSuites({verbose:false}).length` = 104 ; commit `138add7` |
+| E4-2 | PARTIEL (bancs ecrivent un JSON, aucune page derivee) | **FAIT** | `scripts/ci/bench-report.js` ; `docs/AGENT-BENCH.md` ; `backend/tests/test-e4-2.js` 23/0 |
+| E4-3 | PARTIEL (ts/tsx et dart seulement structurels) | a faire | - |
+| E4-4 | ABSENT (ecritures conservees si un bloc sur N echoue) | a faire | - |
+| E4-5 | ABSENT (aucun quota de session) | a faire | - |
+
+Fait notable mesure pendant E4-2 : sur le banc deterministe (faux fournisseur),
+38/38 verifications disque sont vertes mais le moteur ne declare que
+28 TERMINE, 5 PARTIEL, 5 ECHEC. Les deux chiffres sont desormais affiches cote
+a cote dans `docs/AGENT-BENCH.md` (section "Coherence"), pour qu'aucun des deux
+ne soit pris pour l'autre.

@@ -503,6 +503,9 @@ async function runTask(t, idx) {
   return {
     id: t.id, cat: t.cat, project: t.project, prompt: t.prompt.slice(0, 90),
     ok, ms, status: statut,
+    // E4-2 : ce que le tour a REELLEMENT fait (appels d'outils), pour la page
+    // docs/AGENT-BENCH.md. Aucun de ces nombres ne vient du modele.
+    compte: compteTour(r),
     // En mode reel, le modele est appele par la boucle : le nombre d'appels
     // vient du journal ("appel modele"), pas du nombre de reponses du faux
     // fournisseur (qui vaut 0 ici).
@@ -647,6 +650,14 @@ async function main() {
       runtimeRam: null, runtimeRamWhy: 'NON MESURE ICI : la RAM du processus runtime n est pas instrumentee ici (ps/tasklist a faire sur le PC)',
       model: IS_REAL ? (REAL_MODEL || '(modele du runtime)') : 'fake-model',
       capabilityProfile: rows.length ? (rows[0].profile || 'prudent') : '',
+      compte: rows.reduce((a, r) => {
+        const c = r.compte || {};
+        a.appliques += c.appliques || 0;
+        a.syntaxesRefusees += c.syntaxesRefusees || 0;
+        a.retoursArriere += c.retoursArriere || 0;
+        a.reparations += c.reparations || 0;
+        return a;
+      }, { appliques: 0, syntaxesRefusees: 0, retoursArriere: 0, reparations: 0 }),
       appelsModele: tot.appels,
       jetonsPrompt: tot.promptTokens || null,
       jetonsGeneres: tot.genTokens || null,
@@ -682,6 +693,22 @@ if (require.main === module) {
 }
 // E2-3 : le catalogue et les fixtures sont importables (extraction vers
 // bench/fixtures/, controle du catalogue, tests).
+/** E4-2 : compteurs d'un tour, lus sur les APPELS REELS (jamais devines). */
+function compteTour(r) {
+  const calls = (r && Array.isArray(r.calls)) ? r.calls : [];
+  const c = { appels: calls.length, appliques: 0, syntaxesRefusees: 0, retoursArriere: 0, reparations: 0 };
+  for (const x of calls) {
+    const t = String((x && x.tool) || '');
+    const ok = !!(x && x.ok);
+    const err = String((x && (x.error || x.code || x.detail)) || '');
+    if (['write', 'edit', 'patch', 'append', 'create_file'].indexOf(t) !== -1 && ok) c.appliques += 1;
+    if (/echec_syntaxe|erreur de syntaxe|syntaxe/i.test(err)) c.syntaxesRefusees += 1;
+    if (/rollback|retour arriere|restaure/i.test(err)) c.retoursArriere += 1;
+    if (/reparation|reparer|corrige/i.test(err)) c.reparations += 1;
+  }
+  return c;
+}
+
 function mesuresJournalTotal(rows) {
   const out = { appels: 0, promptTokens: 0, genTokens: 0, msAppels: 0, promptTpsN: 0, promptTpsSomme: 0 };
   for (const r of rows) {
@@ -698,4 +725,4 @@ function mesuresJournalTotal(rows) {
   return out;
 }
 
-module.exports = { tasks, PROJETS, table, FIXTURES: () => PROJETS, mesuresJournal };
+module.exports = { tasks, PROJETS, table, FIXTURES: () => PROJETS, mesuresJournal, compteTour };

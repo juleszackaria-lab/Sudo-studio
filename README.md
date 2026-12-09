@@ -11,12 +11,12 @@ l'inférence tourne sur la machine via le runtime local.
 
 | Affirmation | Valeur vérifiée | Comment la vérifier |
 |---|---|---|
-| Suites de tests exécutées par le compositeur | **103 suites, 0 échec attendu** | `cd backend && npm test` (dernière ligne `TOTAL:`) ; le chiffre du README est tenu par `backend/tests/test-e4-1.js`, qui échoue s'il diverge |
+| Suites de tests exécutées par le compositeur | **104 suites, 0 échec attendu** | `cd backend && npm test` (dernière ligne `TOTAL:`) ; le chiffre du README est tenu par `backend/tests/test-e4-1.js`, qui échoue s'il diverge |
 | Lot H1 (durcissement, audit 7.1-7.9) | fait, 38 contrôles dédiés | `node backend/tests/test-h1-durcissement.js` -> `38 passed` ; rapport `docs/H1-RAPPORT.md` |
 | Lots E1 / E2 / E3 (moteur, agent guidé, recettes) | faits : 76 / 104 / 106 contrôles | `test-e1-1.js` (22), `test-e2-1.js` (37), `test-e3-1.js` (34) et leurs suites soeurs ; rapports `docs/E1-1-RAPPORT.md`, `docs/E2-1-RAPPORT.md`, `docs/E3-1-RAPPORT.md` |
 | Lot D1 (DevOps réel : exécution, plans, Docker, k8s) | fait, 40 contrôles | `node backend/tests/test-d1-devops.js` -> `40 passed` ; rapport `docs/D1-RAPPORT.md` |
 | Recette sur paquet INSTALLÉ (Windows) | existante, exécutée par le workflow 03 sur `windows-latest` ; **non rejouée sur ce poste** | `scripts/agent-final.ps1` (PC) et portail `P46` du packager ; voir `docs/E3-3-RAPPORT.md` |
-| Recette sur MODÈLE RÉEL | banc fourni, **résultat NON MESURÉ ici** (aucun modèle réel dans ce dépôt) | `powershell -File scripts/bench-agent.ps1` (écrit `summary.json` + `results.jsonl`) ; page de synthèse prevue par le lot E4-2 (pas encore generee) |
+| Recette sur MODÈLE RÉEL | banc fourni, **résultat NON MESURÉ ici** (aucun modèle réel dans ce dépôt) | `powershell -File scripts/bench-agent.ps1` (écrit `summary.json` + `results.jsonl`) ; synthèse par profil dans `docs/AGENT-BENCH.md`, générée par `node scripts/ci/bench-report.js` |
 | Recette DevOps sur Docker réel | fournie, **non exécutée ici** (pas de Docker dans l'environnement de développement) | `powershell -File scripts/devops-recette.ps1` -> `scripts/devops-recette-resultat.txt` (PASS/FAIL) |
 | Panneaux de l'extension | 16 panneaux rendus par le portail du paquet | `scripts/ci/panel-render-test.js` (liste `PANELS`) ; exécuté par le workflow 03 |
 
@@ -88,7 +88,7 @@ python server.enterprise.py --port 6000
 #    Dépendances webview : cd sudo-ai-extension && npm install
 ```
 
-Vérification : `cd backend && npm test` (103 suites statiques),
+Vérification : `cd backend && npm test` (104 suites statiques),
 puis `SUDO_LIVE=1 npm test` quand runtime + backend tournent.
 
 ## Mise à jour hors ligne
