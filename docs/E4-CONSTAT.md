@@ -184,3 +184,26 @@ ne soit pris pour l'autre.
 ### Comportements volontairement inchanges
 
 `editReliable` (bloc exact, occurrence unique, ecriture atomique, relecture disque, retour arriere), jeton par endpoint, sandbox L1, echec ferme MCP, undo verifie par hash, statuts fait/partiel/non_fait, moteur en processus enfant (P69-C7), epingles du packager.
+
+## Etat final des 11 lots E4 (E4-A + E4-B, 2026-12-09)
+
+| Lot | Etat final | Suite + resultat | Commit |
+| --- | --- | --- | --- |
+| E4-1 | **FAIT** | `test-e4-1.js` 7/0 | `138add7` |
+| E4-2 | **FAIT** | `test-e4-2.js` 23/0 | `11c12a0` |
+| E4-3 | **FAIT** | `test-e4-3.js` 27/0 | `f6dcead` |
+| E4-4 | **FAIT** | `test-e4-4.js` 33/0 | `8762d8c` |
+| E4-5 | **FAIT** | `test-e4-5.js` 28/0 | `6b3cb78` |
+| E4-6 | **FAIT** | `test-e4-6.js` 55/0 | `5992c1a` |
+| E4-7 | **FAIT** | `test-e4-7.js` 44/0 | `e822f6f` |
+| E4-8 | **FAIT** | `test-e4-8.js` 38/0 | `b70619a` |
+| E4-9 | **FAIT** | `test-e4-9.js` 30/0 | `546e035` |
+| E4-10 | **FAIT** | `test-e4-10.js` 32/0 | `5d68e78` |
+| E4-11 | **FAIT** | `test-e4-11.js` 25/0 | `4d1cfd7` |
+
+Compositeur : **113 suites** (`listeSuites()`), aucun test supprime.
+Detail des lots 6 a 11, chiffres avant/apres et procedure de relance des runs :
+`docs/E4-B-RAPPORT.md`.
+Requires de `loop.js` (preuve, 45/45 appeles, 0 mort) :
+`docs/E4-11-REQUIRES.md`.
+Chiffres du prompt (E4-10) : `docs/AGENT-BENCH.md`, section « E4-10 ».
