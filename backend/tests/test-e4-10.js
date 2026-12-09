@@ -40,6 +40,7 @@ function ok(nom, cond, detail) {
   console.log('FAIL - ' + nom + (detail ? ' : ' + detail : ''));
 }
 function tmp(p) { return fs.mkdtempSync(path.join(os.tmpdir(), p + '-')); }
+function lire10(p) { try { return fs.readFileSync(p, 'utf8'); } catch (_) { return ''; } }
 
 const CAHIER = [
   'Je veux une application de gestion de stock en Next.js.',
@@ -241,6 +242,13 @@ function preparer(root, analyse) {
     avec.texte.indexOf('INTERDIT :') !== -1 && avec.prefixeOctets === p1.octets);
   ok('R8c le squelette reste ecrit par le moteur sans appel modele',
     squelette.fichiersDuModele('nextjs').length >= 5);
+
+  // --- la page dediee existe et porte les chiffres -------------------------
+  const page = lire10(path.join(ROOT, 'docs', 'E4-10-PROMPT.md'));
+  ok('R7h la page E4-10 existe et donne le prefixe mesure',
+    /232 octets/.test(page) && /97 octets/.test(page), page.slice(0, 80));
+  ok('R7i la page ne pollue pas la page generee du banc',
+    lire10(path.join(ROOT, 'docs', 'AGENT-BENCH.md')).indexOf('E4-10') === -1);
 
   // --- ASCII / autonomie --------------------------------------------------
   ok('R9 le banc est ASCII et sans reseau',

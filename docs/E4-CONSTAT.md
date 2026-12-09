@@ -206,4 +206,4 @@ Detail des lots 6 a 11, chiffres avant/apres et procedure de relance des runs :
 `docs/E4-B-RAPPORT.md`.
 Requires de `loop.js` (preuve, 45/45 appeles, 0 mort) :
 `docs/E4-11-REQUIRES.md`.
-Chiffres du prompt (E4-10) : `docs/AGENT-BENCH.md`, section « E4-10 ».
+Chiffres du prompt (E4-10) : `docs/E4-10-PROMPT.md`.
