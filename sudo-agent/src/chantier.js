@@ -32,6 +32,7 @@ const squelette = require('./squelette');
 const guided = require('./guided');
 const edit = require('./editReliable');
 const verify = require('./verifyLoop');
+const transaction = require('./transaction');
 const stateDir = require('./stateDir');
 
 // --------------------------------------------------------------- registre
@@ -312,6 +313,23 @@ async function executer(opts) {
   if (!root) return { ok: false, erreur: 'racine manquante' };
   if (typeof o.chat !== 'function') return { ok: false, erreur: 'fonction chat requise' };
 
+  // E4-4 : une transaction laissee ouverte par un plantage est restauree AVANT
+  // de continuer, sinon on empile du neuf sur un etat a moitie ecrit.
+  let reprises = null;
+  try {
+    reprises = transaction.reprendre(root);
+  } catch (e) {
+    return { ok: false, erreur: 'reprise de transaction impossible : ' + String((e && e.message) || e) };
+  }
+  if (reprises.reprises && !reprises.ok) {
+    return { ok: false, erreur: 'restauration incomplete apres plantage : ' +
+      reprises.details.filter((d) => !d.ok).map((d) => d.id + ' ' + d.detail).join(' | ') };
+  }
+  if (reprises.reprises && o.onEvent) {
+    o.onEvent({ type: 'chantier.reprises', n: reprises.reprises,
+      detail: reprises.details.map((d) => d.id + '=' + d.detail).join(' ; ') });
+  }
+
   // 1. analyse + plan (ou reprise depuis le registre)
   let etat = o.id ? charger(root, o.id) : null;
   let analyse;
@@ -413,15 +431,25 @@ async function executer(opts) {
         erreurReelle = 'bloc pour ' + bloc.chemin + ' alors que la fiche demandait ' + f.chemin;
         continue;
       }
+      // E4-4 : le pas est transactionnel (instantane + registre). Un echec
+      // remet le fichier a l'octet pres et le dit dans la preuve.
+      let txPas = null;
+      try { txPas = transaction.debut(root, [f.chemin]); } catch (_) { txPas = null; }
       const app = edit.appliquerBloc(
         bloc.type === 'edition'
           ? Object.assign({}, bloc, { chemin: f.chemin })
           : { type: 'fichier', chemin: f.chemin, contenu: bloc.contenu },
         { root: root, approve: false });
       if (app.statut !== 'applique') {
-        erreurReelle = app.statut + ' : ' + (app.detail || '');
+        let detailTx = '';
+        if (txPas) {
+          const rr = transaction.restaurer(txPas);
+          detailTx = ' (transaction : ' + rr.detail + ')';
+        }
+        erreurReelle = app.statut + ' : ' + (app.detail || '') + detailTx;
         continue;
       }
+      if (txPas) transaction.valider(txPas);
       okFichier = true;
       preuve = app.statut + ' (syntaxe : ' + (app.controle || 'aucun controle annonce') + ')';
     }

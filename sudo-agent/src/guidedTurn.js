@@ -141,7 +141,13 @@ function buildBilan(x) {
   if (!a.ecrits) {
     const refus = (a.resultats || []).filter((r) => r.statut !== 'applique')
       .map((r) => r.chemin + ' : ' + r.detail).slice(0, 4);
-    return { verdict: 'non_fait', texte: 'Aucun fichier ecrit : ' + (refus.join(' | ') || 'blocs refuses') };
+    // E4-4 : si le pas a ete annule, le dire (et dire que c'est verifie).
+    const tx = a.tx && a.tx.etat === 'restauree'
+      ? '\nPAS ANNULE : les fichiers deja ecrits ont ete remis a l identique (' + a.tx.detail + ').'
+      : (a.tx && a.tx.etat === 'restauration_incomplete'
+        ? '\nATTENTION : restauration INCOMPLETE (' + a.tx.detail + ') : verifiez le disque.' : '');
+    return { verdict: 'non_fait',
+      texte: 'Aucun fichier ecrit : ' + (refus.join(' | ') || 'blocs refuses') + tx };
   }
   const lignes = [];
   for (const r of a.resultats) {

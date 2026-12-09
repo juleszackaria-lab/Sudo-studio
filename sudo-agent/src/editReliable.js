@@ -21,6 +21,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const { spawnSync } = require('child_process');
+const transaction = require('./transaction');
 
 const MAX_FILE = 2 * 1024 * 1024;
 
@@ -443,23 +444,66 @@ function appliquerBloc(bloc, opt) {
   return { statut: 'refuse', detail: 'bloc de type inconnu : ' + String(b.type || '?') };
 }
 
-/** Applique une liste de blocs, dans l ordre, et s arrete au premier refus bloquant. */
+/**
+ * Applique une liste de blocs, dans l ordre, et s arrete au premier refus
+ * bloquant. E4-4 : le pas est TOUT-OU-RIEN. Un instantane des fichiers vises
+ * est pris AVANT la premiere ecriture (registre sur disque) ; si un bloc
+ * echoue, tous les fichiers deja ecrits reviennent a leur octet pres et les
+ * fichiers crees disparaissent. La restauration est verifiee par hash.
+ * opt.transaction === false desactive l instantane (usage interne seulement).
+ */
 function appliquerBlocs(blocs, opt) {
   const o = opt || {};
+  const liste = blocs || [];
+  const chemins = liste.map((b) => b && b.chemin).filter(Boolean);
+  let tx = null;
+  let motifTx = null;
+  if (o.transaction !== false && o.root && chemins.length) {
+    try {
+      tx = transaction.debut(o.root, chemins);
+    } catch (e) {
+      const r = String((e && e.code) || '');
+      if (r === 'hors_racine' || r === 'trop_gros') {
+        return { ecrits: 0, resultats: [], bloquant: true, tx: { etat: 'refusee', detail: String(e.message) },
+          detail: 'transaction refusee, rien n a ete ecrit : ' + String(e.message) };
+      }
+      motifTx = String((e && e.message) || e);
+    }
+  }
   const resultats = [];
   let ecrits = 0;
-  for (const b of (blocs || [])) {
+  for (const b of liste) {
     const r = appliquerBloc(b, o);
     resultats.push(Object.assign({ chemin: b && b.chemin, type: b && b.type }, r));
     if (r.statut === 'applique') ecrits += 1;
     if (r.statut === 'approbation_requise' || r.statut === 'echec_syntaxe') break;
   }
-  return { ecrits: ecrits, resultats: resultats,
-    bloquant: resultats.some((r) => r.statut !== 'applique') };
+  const bloquant = resultats.some((r) => r.statut !== 'applique');
+  let info = null;
+  if (tx) {
+    if (bloquant) {
+      const res = transaction.restaurer(tx);
+      for (const r of resultats) {
+        r.annule = true;
+        r.restauration = res.ok ? 'verifiee par hash' : 'INCOMPLETE : ' + res.detail;
+      }
+      info = { id: tx.id, etat: res.ok ? 'restauree' : 'restauration_incomplete',
+        detail: res.detail, verifies: res.verifies, restants: res.restants };
+      // ce qui a ete ecrit ne l'est plus : le compte doit le dire
+      if (res.ok) ecrits = 0;
+    } else {
+      transaction.valider(tx);
+      info = { id: tx.id, etat: 'validee',
+        detail: 'pas valide : les ' + ecrits + ' fichier(s) restent ecrits' };
+    }
+  } else if (motifTx) {
+    info = { etat: 'sans_instantane', detail: 'instantane impossible : ' + motifTx };
+  }
+  return { ecrits: ecrits, resultats: resultats, bloquant: bloquant, tx: info };
 }
 
 module.exports = {
   lire, dansRacine, localiser, remplacer, diffMarque, controlerSyntaxe,
   trouverTsc, controlerTs, controlerDart,
-  appliquerBloc, appliquerBlocs, normaliser, extension, sansIndentation,
+  appliquerBloc, appliquerBlocs, normaliser, extension, sansIndentation, transaction,
 };
