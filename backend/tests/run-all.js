@@ -64,7 +64,7 @@ suites.push({ file: path.join(testsDir, 'test-e1-3.js'), cwd: testsDir });
 // Kubernetes, deploiement opt-in, pipelines). Faux docker/kubectl dans le PATH :
 // environ 12 s, aucun reseau, aucun vrai Docker.
 // E4 : README veridique (le nombre de suites annonce est verifie, pas recopie).
-for (const f of ['test-e2-1.js', 'test-e2-2.js', 'test-e2-3.js', 'test-e3-1.js', 'test-e3-2.js', 'test-e3-3.js', 'test-h1-durcissement.js', 'test-d1-devops.js', 'test-e4-1.js', 'test-e4-2.js', 'test-e4-3.js', 'test-e4-4.js', 'test-e4-5.js', 'test-e4-6.js', 'test-e4-7.js', 'test-e4-8.js', 'test-e4-9.js', 'test-e4-10.js']) {
+for (const f of ['test-e2-1.js', 'test-e2-2.js', 'test-e2-3.js', 'test-e3-1.js', 'test-e3-2.js', 'test-e3-3.js', 'test-h1-durcissement.js', 'test-d1-devops.js', 'test-e4-1.js', 'test-e4-2.js', 'test-e4-3.js', 'test-e4-4.js', 'test-e4-5.js', 'test-e4-6.js', 'test-e4-7.js', 'test-e4-8.js', 'test-e4-9.js', 'test-e4-10.js', 'test-e4-11.js']) {
     const fp = path.join(testsDir, f);
     if (fs.existsSync(fp)) suites.push({ file: fp, cwd: testsDir });
     else console.log('SKIP ' + f + ' (absent)');

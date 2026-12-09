@@ -9,6 +9,51 @@
 // words use unaccented capitals on purpose).
 // P52: approvals pause (resumable), engine-owned todos, adapted tools,
 // orchestrated long tasks, summarized results.
+//
+// ===========================================================================
+// E4-11 : LES TROIS VOIES D'UN TOUR (aucun changement de comportement).
+//
+// Un tour peut etre traite par trois chemins, dans cet ordre. L'ordre est la
+// regle : plus le chemin est deterministe, plus il passe tot, et le modele
+// n'est appele que si aucun des deux premiers n'a tranche.
+//
+//   1. INTENTIONS DETERMINISTES (moteur seul, 0 appel modele)
+//      - ./smallpath.js  : verbes et actions simples (lire, ecrire, chercher,
+//                          repondre) reconnus par le moteur ;
+//      - ./p70/fast.js   : chemin rapide P70 (tryHandle / executeApproved) ;
+//      - ./p70/intent.js : analyse d'intention de la voie rapide ;
+//      - ./capabilities2.js + ./projectOps.js : capacites du projet E4-6
+//                          (tests, git, formatage, remplacement, dependances)
+//                          et E4-7 (renommage de symbole) ;
+//      - ./p70/platform-route.js : domaines et verbes de la plateforme.
+//      Quand une de ces voies reconnait la demande, elle execute (ou demande
+//      l'approbation) et le modele ne voit pas le tour.
+//
+//   2. ROUTAGE (moteur seul, 0 appel modele)
+//      - ./router.js       : choisit jusqu'a MAX_EXPOSED outils a montrer au
+//                            modele selon l'intention (DOMAIN_TOOLS) ;
+//      - ./platform.js     : resultat de plateforme pre-charge (P59-A) ;
+//      - ./capabilityRegistry.js : "que sais-tu faire ?" et liste generee ;
+//      - ./modes.js, ./profiles.js, ./spec.js, ./plan.js : mode (build/plan),
+//                            profil de taille, specification et plan.
+//      Le routage ne decide pas a la place du modele : il borne sa surface.
+//
+//   3. PROTOCOLE GUIDE (dernier recours, modele appele)
+//      - ./guided.js + ./guidedTurn.js : protocole texte pour les modeles qui
+//                            ne savent pas appeler les outils (une ligne JSON
+//                            par etape, choix numerotes) ;
+//      - ./chantier.js   : chantier de fichiers (fiche par fichier, index de
+//                            symboles E4-7, prefixe stable E4-10) ;
+//      - ./editReliable.js : ecriture fiable (bloc exact, occurrence unique,
+//                            ecriture atomique, relecture disque, retour
+//                            arriere) ;
+//      - ./transaction.js : transaction E4-4 (tout-ou-rien verifie par
+//                            hash) pour toute ecriture issue du modele.
+//
+// Ce qui reste ICI (loop.js) : la boucle, les approvals pauses, les quotas
+// E4-5, la verification finale et le verdict honnete. Aucune de ces trois
+// voies n'est decidee par le modele.
+// ===========================================================================
 'use strict';
 
 const fs = require('fs');

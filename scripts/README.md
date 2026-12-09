@@ -30,6 +30,12 @@ workflow, un test, `package.json` ou un document d'exploitation.
 | `agent-p72.ps1`, `agent-p73.ps1` | Recettes des phases P72 / P73 |
 | `security-scan.js` | Recherche de secrets dans le code et l'historique |
 
+## Analyse du moteur (E4-11)
+
+| Script | Ce qu'il fait | Appele par |
+|---|---|---|
+| `ci/loop-requires.js` | Liste chaque `require` de `sudo-agent/src/loop.js` avec son nombre de references : `appele` ou `JAMAIS APPELE` (mort prouve -> sortie 1) ; `--sortie` ecrit `docs/E4-11-REQUIRES.md` | a la main / `backend/tests/test-e4-11.js` |
+
 ## Journal d'audit (E4-9)
 
 | Script | Ce qu'il fait | Appele par |
