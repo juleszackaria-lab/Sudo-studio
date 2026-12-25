@@ -1249,6 +1249,8 @@ def load_model_thread(model_id: str, force_download: bool = False, n_ctx: int = 
         n_ctx = int(state.n_ctx_session)
     dlog(f"load_model_thread START: model_id={model_id} force_download={force_download}")
     state.loading = True
+    state.load_started_at = time.time()  # R23-1: debut du chargement, dit dans /health
+    journal_phase_demarrage("modele:debut", 0.0, "chargement de %s" % model_id)  # R23-7
     state.error   = None
     state.download_progress = 0
     state.detection_log = []
@@ -2305,6 +2307,9 @@ def generate_mock_reply(prompt: str) -> str:
 # /infer and /health below are UNCHANGED (compatibility).
 openai_compat.register_openai_routes(app, {
     "state":         state,
+    # R23-1 : la RAM libre est donnee au 503 (chargement en cours / modele absent).
+    "ram_available_gb": get_available_ram_gb,
+    "ram_required_gb": lambda: MODEL_RAM_REQUIREMENTS.get(DEFAULT_MODEL, 2.5),
     "default_model": DEFAULT_MODEL,
     "dlog":          dlog,
     "logger":        logger,
@@ -2334,6 +2339,45 @@ def tokenize_text():
                     "model": state.model_name or DEFAULT_MODEL})
 
 
+def model_state():
+    """R23-1 : 'ready' | 'loading' | 'absent'. Un seul mot, lisible par l'agent et
+    par l'interface : pret / en chargement / absent."""
+    if state.loaded:
+        return 'ready'
+    if state.loading:
+        return 'loading'
+    return 'absent'
+
+
+def model_loading_seconds():
+    """R23-1 : secondes ecoulees depuis le debut du chargement en cours (0 sinon)."""
+    if not state.loading:
+        return 0
+    t0 = getattr(state, "load_started_at", None)
+    try:
+        return int(max(0, time.time() - float(t0))) if t0 else 0
+    except Exception:
+        return 0
+
+
+def journal_phase_demarrage(phase, ms, detail=None):
+    """R23-7 : une ligne JSONL par phase de demarrage, dans le MEME journal
+    que l agent et le backend (logs/startup.jsonl). Jamais bloquant, jamais
+    reseau : au pire on n ecrit rien."""
+    try:
+        home = os.environ.get("SUDO_STUDIO_HOME") or os.path.join(os.path.expanduser("~"), ".sudo-studio")
+        d = os.path.join(home, "logs")
+        os.makedirs(d, exist_ok=True)
+        ligne = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()) + "Z",
+                 "composant": "runtime", "phase": str(phase), "ms": round(float(ms), 1)}
+        if detail:
+            ligne["detail"] = str(detail)[:200]
+        with open(os.path.join(d, "startup.jsonl"), "a", encoding="utf-8") as f:
+            f.write(json.dumps(ligne) + chr(10))
+    except Exception:
+        pass
+
+
 @app.route('/health', methods=['GET'])
 def health():
     avail_ram = get_available_ram_gb()
@@ -2342,6 +2386,10 @@ def health():
         "status":       "healthy",
         "uptime_seconds": int(time.time() - state.startup_time),
         "model": {
+            # R23-1 : un seul mot pour l etat, et la duree du chargement en cours.
+            "state":              model_state(),
+            "loading_seconds":    model_loading_seconds(),
+            "load_started_at":    getattr(state, "load_started_at", None),
             "loaded":             state.loaded,
             "loading":            state.loading,
             "name":               state.model_name or DEFAULT_MODEL,
@@ -3097,6 +3145,14 @@ if __name__ == '__main__':
     # P33(b): session header moved to post-parse (first journal lines).
     while True:
         try:
+            try:
+                # R23-7 : duree de la phase "runtime" (du lancement du process au
+                # moment ou Flask sert). Jamais bloquant, aucun appel reseau.
+                _t0r = float(os.environ.get("SUDO_RUNTIME_T0") or 0)
+                journal_phase_demarrage("runtime", max(0.0, (time.time() - _t0r) * 1000.0) if _t0r else 0.0,
+                                         "Flask pret sur %s:%s" % (args.host, args.port))
+            except Exception:
+                pass
             dlog(f"Flask starting on {args.host}:{args.port} (restart #{_flask_restart_count})...")
             logger.info(f"[FLASK] Starting on {args.host}:{args.port} (restart #{_flask_restart_count})")
             app.run(host=args.host, port=args.port, debug=False, threaded=True, use_reloader=False)

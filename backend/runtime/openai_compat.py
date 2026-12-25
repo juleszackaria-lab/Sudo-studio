@@ -641,9 +641,43 @@ def register_openai_routes(app, ctx):
     def _model_id():
         return state.model_name or default_model
 
+    def _time_mod():
+        import time as _t
+        return _t.time()
+
     def _no_model():
+        # R23-1 : un chargement EN COURS n'est pas une panne. Le 503 dit lequel
+        # des deux cas s'applique, avec la duree et la RAM, pour que l'agent
+        # attende au lieu d'afficher une erreur rouge.
+        ram = None
+        ram_ok = None
+        try:
+            ram = round(float(ctx["ram_available_gb"]()), 2) if ctx.get("ram_available_gb") else None
+        except Exception:
+            ram = None
+        # R23-1 : dire si la RAM suffit. C'est ce qui permet a l'agent de
+        # proposer de charger le modele, ou d'expliquer pourquoi c'est impossible.
+        try:
+            if ram is not None and ctx.get('ram_required_gb'):
+                ram_ok = bool(ram >= float(ctx['ram_required_gb']()))
+        except Exception:
+            ram_ok = None
+        if getattr(state, 'loading', False):
+            t0 = getattr(state, 'load_started_at', None)
+            try:
+                secs = int(max(0, _time_mod() - float(t0))) if t0 else 0
+            except Exception:
+                secs = 0
+            dlog("[OPENAI] Model loading (503 no_model_loading, %ds)" % secs)
+            return jsonify({"error": "no_model_loading",
+                            "loading": True,
+                            "loading_seconds": secs,
+                            "ram_available_gb": ram}), 503
         dlog("[OPENAI] Rejected: no model loaded (503 no_model_loaded)")
-        return jsonify({"error": "no_model_loaded"}), 503
+        return jsonify({"error": "no_model_loaded",
+                        "loading": False,
+                        "ram_available_gb": ram,
+                        "ram_sufficient": ram_ok}), 503
 
     def _openai_400(reason):
         return jsonify({"error": {

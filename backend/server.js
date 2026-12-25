@@ -407,6 +407,12 @@ function startServer(port) {
   checkListenPolicy();
   earlyLog('Starting server on port ' + port + ' (' + LISTEN_HOST + (NETWORK_MODE ? ', MODE RESEAU' : ', local seulement') + ')...');
   server.listen(port, LISTEN_HOST, () => {
+    // R23-7 : duree de la phase backend, journalisee. Jamais bloquant.
+    try {
+      const chronoMod = require('../sudo-agent/src/startup');
+      const ch = new chronoMod.Chrono({ nom: 'backend', home: process.env.SUDO_STUDIO_HOME });
+      ch.fin({ nom: 'backend', t: Date.now() - Math.round(process.uptime() * 1000) }, 'pret sur le port ' + port);
+    } catch (_) { /* un journal ne retarde jamais un demarrage */ }
     earlyLog('=== SERVER LISTENING on ' + LISTEN_HOST + ':' + port + ' ===');
     earlyLog('Health: http://' + (LISTEN_HOST === '0.0.0.0' ? 'localhost' : LISTEN_HOST) + ':' + port + '/api/system/health');
     if (NETWORK_MODE) earlyLog('MODE RESEAU : ' + LISTEN_HOST + ' - accessible depuis les autres machines. Authentification exigee.');

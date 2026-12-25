@@ -83,6 +83,96 @@ function shortError(err) {
 
 // Probe: GET /v1/models with a short timeout. Fails fast (<5s) with a CLEAR
 // error when the runtime is offline or no model is loaded. Never fake success.
+function runtimeHealth(cfg, opts) {
+  opts = opts || {};
+  const timeoutMs = opts.timeoutMs || 2500;
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (r) => { if (!done) { done = true; resolve(r); } };
+    let url = null;
+    try { url = new URL(joinUrl(cfg.baseUrl, '/health')); } catch (_) { finish({ ok: false, state: null }); return; }
+    const lib = pickLib(url);
+    let req = null;
+    try {
+      req = lib.request(url, { method: 'GET', headers: headersFor(cfg), timeout: timeoutMs }, (res) => {
+        let body = '';
+        res.on('data', (c) => { body += c; if (body.length > 262144) { try { res.destroy(); } catch (_) {} } });
+        res.on('end', () => {
+          if (res.statusCode < 200 || res.statusCode >= 300) { finish({ ok: false, state: null, httpStatus: res.statusCode }); return; }
+          let d = null;
+          try { d = JSON.parse(body); } catch (_) { d = null; }
+          if (!d || typeof d !== 'object') { finish({ ok: false, state: null }); return; }
+          const m = d.model && typeof d.model === 'object' ? d.model : {};
+          const sys = d.system && typeof d.system === 'object' ? d.system : {};
+          let state = m.state;
+          if (state !== 'ready' && state !== 'loading' && state !== 'absent') {
+            state = m.loaded ? 'ready' : (m.loading ? 'loading' : 'absent');
+          }
+          finish({
+            ok: true,
+            state: state,
+            loaded: !!m.loaded,
+            loading: !!m.loading,
+            loadingSeconds: Number(m.loading_seconds) || 0,
+            loadMs: m.load_ms === undefined ? null : m.load_ms,
+            modelName: typeof m.name === 'string' ? m.name : null,
+            modelError: typeof m.error === 'string' ? m.error : null,
+            ramAvailableGb: typeof sys.ram_available_gb === 'number' ? sys.ram_available_gb : null,
+            ramTotalGb: typeof sys.ram_total_gb === 'number' ? sys.ram_total_gb : null,
+            ramSufficient: typeof sys.ram_sufficient === 'boolean' ? sys.ram_sufficient : null,
+          });
+        });
+      });
+    } catch (e) { finish({ ok: false, state: null }); return; }
+    req.on('timeout', () => { try { req.destroy(new Error('timeout')); } catch (_) {} });
+    req.on('error', () => finish({ ok: false, state: null }));
+    req.end();
+  });
+}
+
+// R23-1 : phrase francaise de l'etat du modele, avec la duree et la RAM.
+function modelStateMessage(h) {
+  if (!h || !h.ok) return null;
+  if (h.state === 'loading') {
+    return 'Chargement du modele... (' + (h.loadingSeconds || 0) + ' s)';
+  }
+  if (h.state === 'absent') {
+    const ram = h.ramAvailableGb === null ? 'RAM libre inconnue' : (String(h.ramAvailableGb) + ' Go de RAM libres');
+    if (h.ramSufficient === true) return 'Aucun modele charge (' + ram + ', suficiente : le chargement peut etre lance).';
+    if (h.ramSufficient === false) return 'Aucun modele charge, et la RAM libre ne suffit pas (' + ram + ').';
+    return 'Aucun modele charge (' + ram + ').';
+  }
+  return null;
+}
+
+// R23-1 : demander au runtime de charger le modele (POST /reload).
+// Le reseau vit ICI : loop.js n a pas le droit de faire d E/S reseau
+// (regle d architecture verifiee par test-e4-11.js R3d).
+async function lancerChargementModele(provider) {
+  try {
+    const http = require('http');
+    const https = require('https');
+    const u = new URL(require('./providers').joinUrl(provider.baseUrl, '/reload'));
+    const lib = u.protocol === 'https:' ? https : http;
+    return await new Promise((resolve) => {
+      const charge = Buffer.from('{}', 'utf8');
+      const req = lib.request(u, { method: 'POST', timeout: 8000,
+        headers: { 'Content-Type': 'application/json', 'Content-Length': charge.length } }, (res) => {
+        let b = '';
+        res.on('data', (c) => { b += c; if (b.length > 8192) { try { res.destroy(); } catch (_) {} } });
+        res.on('end', () => {
+          let j = null; try { j = JSON.parse(b); } catch (_) { j = null; }
+          resolve({ ok: res.statusCode >= 200 && res.statusCode < 300, status: res.statusCode, body: j });
+        });
+      });
+      req.on('error', (e) => resolve({ ok: false, error: String((e && e.message) || e).slice(0, 160) }));
+      req.on('timeout', () => { try { req.destroy(); } catch (_) {} resolve({ ok: false, error: 'delai depasse' }); });
+      req.write(charge);
+      req.end();
+    });
+  } catch (e) { return { ok: false, error: String((e && e.message) || e).slice(0, 160) }; }
+}
+
 function probeProvider(cfg, opts) {
   opts = opts || {};
   const timeoutMs = opts.timeoutMs || 4000;
@@ -110,6 +200,24 @@ function probeProvider(cfg, opts) {
           // P26-b: keep per-model details (runtime n_ctx) for context budget.
           const details = items.filter((m) => m && typeof m.id === 'string').map((m) => ({ id: m.id, n_ctx: m.n_ctx }));
           if (!models.length) {
+            // R23-1 : liste vide ne veut pas dire panne. On demande au runtime ou
+            // en est le modele : en chargement (on attend) ou absent (on dit la RAM).
+            if (cfg.type === 'local') {
+              runtimeHealth(cfg, { timeoutMs: Math.min(timeoutMs, 2500) }).then((h) => {
+                const msg = modelStateMessage(h);
+                if (h && h.ok && h.state === 'loading') {
+                  finish({ ok: false, code: 'model_loading', models: [], details: [], health: h,
+                    loadingSeconds: h.loadingSeconds, error: msg });
+                  return;
+                }
+                finish({ ok: false, code: 'no_model', models: [], details: [], health: h,
+                  ramAvailableGb: h && h.ramAvailableGb, ramSufficient: h && h.ramSufficient,
+                  error: msg || 'Aucun modele charge sur le runtime local (liste des modeles vide).' });
+              }).catch(() => {
+                finish({ ok: false, code: 'no_model', models: [], details: [], error: 'Aucun modele charge sur le runtime local (liste des modeles vide).' });
+              });
+              return;
+            }
             finish({ ok: false, code: 'no_model', models: [], details: [], error: 'Aucun modele charge sur le runtime local (liste des modeles vide).' });
             return;
           }
@@ -210,6 +318,9 @@ function streamChat(cfg, messages, opts) {
 }
 
 module.exports = {
+  lancerChargementModele,
+  // R23-1 : etat du modele (pret / en chargement / absent), duree et RAM.
+  runtimeHealth, modelStateMessage,
   monoMs,
   runtimeDeadline, normalizeConfig, probeProvider, streamChat, chatOnce, joinUrl, waitForRuntime,
   samplingPayload, countTokens, probeHeartbeat };

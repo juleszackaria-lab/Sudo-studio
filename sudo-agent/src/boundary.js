@@ -69,11 +69,28 @@ function fixCaseSegments(root, abs, mod) {
 // Resolve `input` inside `root`.
 // Returns { ok:true, abs, rel, flavor } or { ok:false, reason, code }.
 // Codes: bad_input | unc | win32_on_posix | ads | drive | outside | symlink_escape.
+// R1 : phrases de refus, en francais, honnetes. Un refus nomme TOUJOURS la
+// cible et dit que rien n a ete modifie : pas de succes muet, pas de
+// message technique brut, jamais de prefixe d outil anglais.
+const MSG_OUVRIR = 'Aucun projet ouvert : ouvrez un dossier de projet (Fichier > Ouvrir un dossier), puis relancez.';
+function refus(cible, quoi) {
+  const c = String(cible == null ? '' : cible).slice(0, 200);
+  return 'Refus : ' + String.fromCharCode(34) + c + String.fromCharCode(34) + ' designe ' + quoi +
+    ', pas un fichier du projet ouvert. Rien n a ete modifie.';
+}
+
 function resolveInRoot(root, input, opts) {
   opts = opts || {};
   const plat = opts.platform || process.platform;
   const mod = plat === 'win32' ? path.win32 : path.posix;
   const fail = (code, reason) => ({ ok: false, code, reason });
+
+  // R1 : pas de dossier de projet -> refus nomme et actionnable, jamais un
+  // message technique ("dossier du projet manquant.") ni un repli silencieux
+  // sur le dossier courant du processus.
+  if (typeof root !== 'string' || !root) {
+    return fail('no_project', MSG_OUVRIR + ' Rien n a ete modifie.');
+  }
 
   if (typeof root !== 'string' || !root) return fail('bad_input', 'dossier du projet manquant.');
   let raw = input === undefined || input === null ? '' : String(input);
@@ -91,12 +108,12 @@ function resolveInRoot(root, input, opts) {
   }
 
   // UNC can never be inside a local project root.
-  if (isUNC(raw)) return fail('unc', 'chemin reseau (UNC) interdit : hors projet.');
+  if (isUNC(raw)) return fail('unc', refus(raw, 'un chemin reseau (UNC)'));
 
   const flavor = tokenFlavor(raw);
   // A Windows-spelled path on a non-Windows host is, by definition, outside.
   if (flavor === 'win32' && plat !== 'win32') {
-    return fail('win32_on_posix', 'chemin Windows hors projet (autre lecteur).');
+    return fail('win32_on_posix', refus(raw, 'un chemin Windows (autre lecteur)'));
   }
   // ADS streams (file:stream) are refused on win32 spellings.
   if (flavor === 'win32') {
@@ -116,7 +133,7 @@ function resolveInRoot(root, input, opts) {
     try { rootDrive = String(mod.parse(root).root || '').toLowerCase(); } catch (_) {}
     try { absDrive = String(mod.parse(abs).root || '').toLowerCase(); } catch (_) {}
     if (rootDrive && absDrive && rootDrive !== absDrive) {
-      return fail('drive', 'autre lecteur interdit : hors projet.');
+      return fail('drive', refus(raw, 'un autre lecteur que celui du projet ouvert'));
     }
   }
 
@@ -130,7 +147,7 @@ function resolveInRoot(root, input, opts) {
   };
 
   let lex = contained(abs);
-  if (!lex) return fail('outside', 'chemin hors projet (.. ou absolu exterieur).');
+  if (!lex) return fail('outside', refus(raw, 'ce qui est hors du projet ouvert (.. ou absolu exterieur)'));
 
   // P39-b: on win32 spellings, resolve each segment against the real
   // directory entries (case-insensitive, like the OS). A full match
@@ -149,10 +166,10 @@ function resolveInRoot(root, input, opts) {
   const real = resolveLinks(mod, abs);
   if (real !== abs) {
     const recheck = contained(real);
-    if (!recheck) return fail('symlink_escape', 'lien symbolique hors projet.');
+    if (!recheck) return fail('symlink_escape', refus(raw, 'un lien symbolique qui sort du projet ouvert'));
     return { ok: true, abs: real, rel: recheck.rel, flavor, viaSymlink: true };
   }
   return { ok: true, abs, rel: lex.rel, flavor, viaSymlink: false };
 }
 
-module.exports = { resolveInRoot, tokenFlavor, isUNC, MAX_PATH_CHARS, fixCaseSegments };
+module.exports = { resolveInRoot, tokenFlavor, isUNC, MAX_PATH_CHARS, fixCaseSegments, MSG_OUVRIR, refus };

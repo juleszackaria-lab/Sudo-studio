@@ -69,6 +69,13 @@ for (const f of ['test-e2-1.js', 'test-e2-2.js', 'test-e2-3.js', 'test-e3-1.js',
     if (fs.existsSync(fp)) suites.push({ file: fp, cwd: testsDir });
     else console.log('SKIP ' + f + ' (absent)');
 }
+// R1 : confinement au projet ouvert (outils de fichiers, shell, session).
+// Suite autonome : projets jetables dans tmp, boucle locale, aucun reseau.
+for (const f of ['test-r1-confinement.js']) {
+  const fp = path.join(testsDir, f);
+  if (fs.existsSync(fp)) suites.push({ file: fp, cwd: testsDir });
+  else console.log('SKIP ' + f + ' (absent)');
+}
 suites.push({ file: path.join(repoRoot, 'test-extension-complete.js'), cwd: repoRoot });
 
 if (process.env.SUDO_LIVE === '1') {

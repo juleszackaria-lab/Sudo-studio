@@ -1073,6 +1073,42 @@ async function runTurn(opts) {
   }
   // P72-T7 : ici commence le tour qui a besoin du modele. On rend maintenant,
   // et seulement maintenant, le verdict du fournisseur.
+  // R23-1 : dire l etat du modele a l utilisateur, dans la session et a
+  // l ecran. Un message honnete vaut mieux qu une erreur technique : on
+  // n affiche pas un bandeau rouge pour un chargement, et on n invente rien.
+  const direModele = (texte, code) => {
+    try { store.append(sessionId, { role: 'user', content: prompt }); } catch (_) {}
+    try { store.append(sessionId, { role: 'assistant', content: texte }); } catch (_) {}
+    try { onEvent({ type: 'turn.start', turnId: corr, model: '(sans modele)' }); } catch (_) {}
+    try { onEvent({ type: 'message.start', role: 'assistant' }); } catch (_) {}
+    try { onEvent({ type: 'message.done', text: texte, aborted: false }); } catch (_) {}
+    try {
+      onEvent({ type: 'turn.done', turnId: corr,
+        messageCount: (store.get(sessionId) || { messages: [] }).messages.length,
+        model: '(sans modele)', aborted: false, status: 'PARTIEL',
+        reason: code, filesModified: [], stopReason: code,
+        text: texte, changes: [], declaredDone: false, toolCalls: 0,
+        unresolvedErrors: [], modelCalls: 0 });
+    } catch (_) {}
+    try {
+      store.update(sessionId, (st) => {
+        if (!st.meta) st.meta = {};
+        st.meta.lastRun = { at: new Date().toISOString(), status: 'PARTIEL', reason: code,
+          stopReason: code, mode: 'sans modele', profile: 'modele',
+          filesModified: [], modelCalls: 0, calls: [] };
+      });
+    } catch (_) {}
+    if (log) { try { log.info('modele indisponible dit a l utilisateur', { session: sessionId, code: code }, corr); } catch (_) {} }
+    return { status: 'done', model: '(sans modele)', runStatus: 'PARTIEL', code: code, text: texte, modelCalls: 0 };
+  };
+
+  // R23-1 : modele en chargement ou absent : on ne echoue pas tout de suite.
+  if (!probe.ok && (probe.code === 'model_loading' || probe.code === 'no_model') &&
+      provider && provider.type === 'local') {
+    const att = await attendreModele(provider, probe, { onEvent: onEvent });
+    if (att.probe && att.probe.ok) { probe = att.probe; }
+    else if (att.message) { return direModele(att.message, att.code || 'no_model'); }
+  }
   if (!probe.ok) return fail(probe.code || 'provider_error', probe.error || 'fournisseur indisponible.');
   if (!model) return fail('no_model', 'Aucun modele charge sur le runtime local (liste des modeles vide).');
   const base = { store, provider, sessionId, prompt: turnPrompt, corr, log, runs, onEvent, model, probeTimeoutMs, preProbe: probe, verify: opts.verify, runtimeWait, rwDeadline, maxIt: opts.maxIt, subDepth: opts.subDepth, allowedTools: Array.isArray(opts.allowedTools) ? opts.allowedTools : null, forceTools: opts.forceTools === true, readonly: opts.readonly === true };
@@ -1450,6 +1486,117 @@ function detectRepetition(text) {
     if (n >= 3) return { repeated: p.slice(0, 160), count: n };
   }
   return null;
+}
+
+// R23-1 : modele EN CHARGEMENT. "no_model_loaded" n est pas une panne :
+// c est une attente. On dit "Chargement du modele... (x s)", on attend (plafond
+// configurable), on rejoue ; si rien ne se charge et que la RAM suffit, on
+// lance le chargement ; sinon on dit la RAM libre. Jamais de bandeau rouge
+// pour un chargement normal, jamais de faux succes non plus.
+// ---------------------------------------------------------------------------
+function plafondChargementMs() {
+  const v = parseInt(process.env.SUDO_MODEL_LOAD_WAIT_MS || '', 10);
+  if (isFinite(v) && v >= 0) return v;
+  return 180000;   // 3 minutes par defaut (93,7 s constates sur PC)
+}
+
+
+async function attendreModele(provider, probe, opts) {
+  opts = opts || {};
+  const onEvent = typeof opts.onEvent === 'function' ? opts.onEvent : () => {};
+  const prov = require('./providers');
+  const plafond = opts.maxMs === undefined ? plafondChargementMs() : opts.maxMs;
+  const debut = prov.monoMs();
+  let chargeLance = false;
+  let dernier = probe;
+  const dire = (txt, extra) => {
+    try { onEvent(Object.assign({ type: 'model.loading', message: txt, text: txt }, extra || {})); } catch (_) {}
+    try { onEvent({ type: 'status', text: txt }); } catch (_) {}
+  };
+  for (;;) {
+    const ecoule = Math.round((prov.monoMs() - debut) / 1000);
+    const code = dernier && dernier.code;
+    if (dernier && dernier.ok) return { probe: dernier };
+    const h = dernier && dernier.health ? dernier.health : null;
+    if (code === 'model_loading') {
+      dire('Chargement du modele... (' + ((h && h.loadingSeconds) || ecoule) + ' s)',
+        { loading: true, seconds: (h && h.loadingSeconds) || ecoule });
+    } else if (code === 'no_model') {
+      const ram = dernier.ramAvailableGb;
+      const suffit = dernier.ramSufficient;
+      if (suffit === true && !chargeLance) {
+        const l = await prov.lancerChargementModele(provider);  // R23-1: le reseau vit dans providers.js (regle e4-11 R3d)
+        chargeLance = true;
+        if (l.ok) {
+          dire('Aucun modele charge : la RAM suffit (' + ram + ' Go libres). J ai lance le chargement.',
+            { loading: true, started: true, seconds: ecoule });
+        } else {
+          const why = (l.body && (l.body.error || l.body.reason)) || l.error || ('HTTP ' + l.status);
+          return { code: 'no_model', message: 'Aucun modele charge, et le chargement n a pas pu demarrer : ' + why +
+            (ram === null || ram === undefined ? '' : ' (' + ram + ' Go de RAM libres).') };
+        }
+      } else if (suffit === false) {
+        return { code: 'no_model', message: 'Aucun modele charge, et la RAM libre ne suffit pas (' +
+          (ram === null || ram === undefined ? 'RAM libre inconnue' : (ram + ' Go libres')) +
+          '. Liberez de la RAM ou choisissez un modele plus leger.' };
+      } else if (chargeLance) {
+        dire('Chargement du modele... (' + ecoule + ' s)', { loading: true, seconds: ecoule });
+      } else {
+        return { code: 'no_model', message: (dernier.error || 'Aucun modele charge.') +
+          ' Bouton propose : "Charger le modele".' };
+      }
+    } else {
+      return { probe: dernier };   // autre panne : on laisse la suite la traiter
+    }
+    if (prov.monoMs() - debut >= plafond) {
+      const msg = code === 'model_loading' || chargeLance
+        ? ('Le modele est toujours en chargement apres ' + ecoule + ' s (plafond ' + Math.round(plafond / 1000) +
+           ' s). Ce n est pas une panne : relancez dans un moment, ou augmentez SUDO_MODEL_LOAD_WAIT_MS.')
+        : (dernier.error || 'Aucun modele charge.');
+      return { code: code === 'model_loading' || chargeLance ? 'model_loading' : 'no_model', message: msg, timedOut: true };
+    }
+    await new Promise((r) => setTimeout(r, 2000));
+    let p2 = null;
+    try { p2 = await prov.probeProvider(provider, { timeoutMs: 4000 }); }
+    catch (e) { p2 = { ok: false, code: 'provider_error', error: String((e && e.message) || e) }; }
+    dernier = p2;
+  }
+}
+
+async function waitAndRetry(ctx) {
+  const wo = ctx.waitOpts || {};
+  // P62-B1: la fenetre d attente est basee sur le TEMPS (180 s par defaut),
+  // avec une echeance PARTAGEE par tout le tour. Seuls les harnais qui
+  // epinglent `attempts` gardent l ancien compteur, pour rester rapides.
+  const pinned = Number(wo.attempts) > 0;
+  const common = {
+    probeTimeoutMs: wo.probeTimeoutMs,
+    shouldAbort: ctx.shouldAbort,
+    onProgress: (n, max, message) => {
+      try { ctx.onEvent({ type: 'runtime.wait', attempt: n, maxAttempts: max, message }); } catch (_) {}
+    },
+  };
+  const w = await waitForRuntime(ctx.provider, pinned
+    ? Object.assign({}, common, { attempts: wo.attempts, delayMs: wo.delayMs, quickRefusedFail: true })
+    : Object.assign({}, common, { budgetMs: wo.budgetMs || 180000, deadline: wo.deadline }));
+  return { retry: !!(w.recovered && w.probe && w.probe.ok), wait: w };
+}
+
+// P62-B1: fenetre d attente par defaut = 180 s (contrat produit). Les tests
+// et harnais peuvent la reduire par variable d environnement, sans jamais
+// changer le comportement livre.
+
+// R23-3 : empreinte courte d un fichier du projet (0 si illisible). Elle sert
+ // a mesurer l effet REEL d une edition : deux editions de suite qui
+// laissent le fichier identique ne corrigent rien, il faut arreter.
+function empreinteFichier(root, rel) {
+  try {
+    const fs = require('fs');
+    const path = require('path');
+    const b = fs.readFileSync(path.resolve(root, String(rel || '')));
+    const crypto = require('crypto');
+    return crypto.createHash('sha1').update(b).digest('hex').slice(0, 16);
+  } catch (_) { return ''; }
 }
 
 function unresolvedErrors(calls) {
@@ -1886,10 +2033,19 @@ async function toolsTurn(base, session, toolsCtx) {
       '2) chaque correction passe par edit/patch (diff affiche puis approbation) ;\n' +
       '3) apres chaque correction, appelle security_audit_run pour confirmer ;\n' +
       '4) ne declare JAMAIS une faille corrigee sans une relance qui le prouve ;\n' +
-      '5) termine par le score AVANT / APRES et la liste des failles restantes avec la raison.';
+      '5) termine par le score AVANT / APRES et la liste des failles restantes avec la raison ;\n' +
+      // R23-3 : observe sur PC : 3 editions de suite du MEME backend/.env.example,
+      // puis arret en max_iters. Un fichier d exemple n est pas une fuite.
+      '6) ne modifie JAMAIS un fichier d exemple (.example, .sample, .template, .dist) : ' +
+      'ce ne sont pas des secrets, ils sont listes a part et laisses intacts ;\n' +
+      '7) un constat SANS correctif deterministe ne se corrige pas : liste-le avec sa raison et ARRETE-TOI ;\n' +
+      '8) si deux editions de suite sur la meme cible ne changent rien au resultat, ARRETE la boucle et dis-le.';
     journal('info', 'protocole correction failles', { domain: route.domain });
   }
 
+  // R23-3 : mesure de l effet reel des editions (par cible).
+  const editionsSansEffet = new Map();
+  const editionsVides = new Map();
   const runEntry = { aborted: false, destroy: null, killFns: [], corr, startedAt: Date.now() };
 
   // P56-1: a LONG brief (>= SUDO_AGENT_SPEC_LINES lines or SUDO_AGENT_SPEC_CHARS
@@ -1947,7 +2103,7 @@ async function toolsTurn(base, session, toolsCtx) {
     calls: [], created: [], changes: [], killFns: runEntry.killFns };
   try { onEvent({ type: 'turn.start', turnId, model }); } catch (_) {}
 
-  const agentsMd = [readGlobalRulesSafe(home), readAgentsMd(root)].filter(Boolean).join('\n\n');
+  let agentsMd = [readGlobalRulesSafe(home), readAgentsMd(root)].filter(Boolean).join('\n\n'); // R23-2: raccourcissable pour tenir la fenetre
   // P50-2: active skills (global + project) injected as system context.
   // Failures never break a turn; they are journaled instead.
   let skillsText = '';
@@ -2084,6 +2240,9 @@ async function toolsTurn(base, session, toolsCtx) {
     sessionKill: runEntry.killFns,
     checkpoint: null,
   };
+  // R23-3 : demande de correction d audit -> aucun fichier d exemple ne sera
+  // modifie par un outil d ecriture (voir tools.refusFichierExemple).
+  tctx.autoFix = !!routeFix;
   tctx.checkpoint = () => ensureSeriesCheckpoint(tctx);
 
   // P63-F18: CALCUL DETERMINISTE. "2 + 298" ne passe pas par le modele :
@@ -2341,6 +2500,54 @@ async function toolsTurn(base, session, toolsCtx) {
   if (est0 > ctxTokens * CTX_BUDGET) {
     journal('warn', 'contexte initial eleve, reduction de la surface', { est0, ctx: ctxTokens, budget: CTX_BUDGET });
     trimSchemas();
+  }
+  // R23-2 : garde-fou DUR. Reduire la surface d outils ne suffit pas toujours
+  // (mesure sur PC : est0 = 2877 jetons pour ctx = 4096, soit 70,2 %, juste
+  // au-dessus de la limite). Tant que l estimation depasse 70 % de la fenetre,
+  // on raccourcit le CONTENU du prompt, du moins utile au plus utile, et on le
+  // journalise. Jamais silencieux, jamais bloquant.
+  const fenetre70 = Math.floor(ctxTokens * CTX_BUDGET);
+  const reduireContenu = () => {
+    const etapes = [];
+    const coupe = (nom, get, set, part) => {
+      const v = get();
+      if (!v) return false;
+      const n = Math.floor(v.length * part);
+      if (n < 200) { set(''); etapes.push(nom + ':retire'); return true; }
+      set(v.slice(0, n) + '\n[contenu raccourci pour tenir dans la fenetre du modele]');
+      etapes.push(nom + ':' + v.length + '->' + n);
+      return true;
+    };
+    let tours = 0;
+    while (tours < 12) {
+      tours += 1;
+      const est = profiles.estimateTokens(modelMessages(), schemaChars);
+      if (est <= fenetre70) break;
+      // du moins utile au plus utile : prechargement, carte, recette, competences, consignes projet
+      let fait = false;
+      if (preloadText) fait = coupe('prechargement', () => preloadText, (x) => { preloadText = x; }, 0.5);
+      else if (mapText) fait = coupe('carte', () => mapText, (x) => { mapText = x; }, 0.5);
+      else if (recipeText) fait = coupe('recette', () => recipeText, (x) => { recipeText = x; }, 0.5);
+      else if (skillsText) fait = coupe('competences', () => skillsText, (x) => { skillsText = x; }, 0.5);
+      else if (agentsMd) fait = coupe('consignes', () => agentsMd, (x) => { agentsMd = x; }, 0.5);
+      else if (platformText) fait = coupe('outils_plateforme', () => platformText, (x) => { platformText = x; }, 0.5);
+      else break;
+      if (!fait) break;
+    }
+    const estF = profiles.estimateTokens(modelMessages(), schemaChars);
+    return { etapes: etapes, estFinale: estF, fenetre70: fenetre70, sousLaLimite: estF <= fenetre70 };
+  };
+  let budget70 = null;
+  {
+    const estApresSchemas = profiles.estimateTokens(modelMessages(), schemaChars);
+    if (estApresSchemas > fenetre70) {
+      budget70 = reduireContenu();
+      journal(budget70.sousLaLimite ? 'info' : 'warn', 'prompt ramene sous 70 pour cent de la fenetre',
+        { est0: est0, ctx: ctxTokens, limite70: fenetre70, est_finale: budget70.estFinale,
+          sous_la_limite: budget70.sousLaLimite, reductions: budget70.etapes.join(' ') });
+    } else {
+      budget70 = { estFinale: estApresSchemas, fenetre70: fenetre70, sousLaLimite: true, etapes: [] };
+    }
   }
   // P43-3: per-part budget table (same chars/4 estimator): proves where the
   // context goes and makes every saturation diagnosable. Field values are
@@ -3822,6 +4029,31 @@ async function toolsTurn(base, session, toolsCtx) {
       }
       // P50-3: bounded build-fix loop (see consts above). need_approval
       // and skipped never count: the tool did not run.
+      // R23-3 : deux editions de suite sur la MEME cible qui ne changent rien
+      // au fichier -> on arrete, et on le dit. (Observe sur PC : 3 editions de
+      // suite du meme backend/.env.example, puis arret en max_iters.)
+      if (last.ok && ['edit', 'patch', 'write', 'append'].indexOf(first.name) !== -1) {
+        const cibleEd = String((first.args && (first.args.file || first.args.path)) || '');
+        if (cibleEd) {
+          const emp = empreinteFichier(root, cibleEd);
+          const avant = editionsSansEffet.get(cibleEd);
+          if (avant !== undefined && avant === emp) {
+            editionsVides.set(cibleEd, (editionsVides.get(cibleEd) || 0) + 1);
+          } else {
+            editionsVides.set(cibleEd, 0);
+          }
+          editionsSansEffet.set(cibleEd, emp);
+          if ((editionsVides.get(cibleEd) || 0) >= 1) {
+            stopReason = 'edit_without_effect';
+            stopDetail = 'deux editions de suite sur ' + cibleEd + ' n ont rien change au fichier : arret de la boucle.';
+            journal('warn', 'editions sans effet : arret', { cible: cibleEd });
+            store.append(sessionId, { role: 'user', content:
+              'ARRET : tes deux dernieres editions de ' + cibleEd + ' n ont pas change le fichier. ' +
+              'Ne recommence pas : dis ce qui bloque, liste les constats sans correctif deterministe, et termine.' });
+            loopStop = true;
+          }
+        }
+      }
       if (last.ok) buildFixFails = 0;
       else if (BUILD_FIX_TOOLS.indexOf(first.name) !== -1 && last.code !== 'need_approval' && last.code !== 'skipped') {
         buildFixFails += 1;

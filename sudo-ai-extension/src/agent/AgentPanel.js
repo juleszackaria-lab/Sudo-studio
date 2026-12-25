@@ -886,6 +886,66 @@ function onChangeMsg(m) {
 var KIND_FR = { created: "cree", created_dir: "dossier cree", modified: "modifie",
   deleted: "supprime", renamed: "renomme" };
 
+// LIBELLES (R23-5) : copie embarquee de sudo-agent/src/libelles.js. Le
+// webview n a pas require ; la table est generee depuis la source unique.
+// Regle : AUCUN code interne (p70_fast, await_choice, max_iters...) ne
+// doit arriver a l ecran.
+var LIBELLES = {
+    p70_fast: "operation faite sans modele",
+    p70_abandonne: "tour abandonne pendant l attente d approbation",
+    p70_approuve_execute: "operation approuvee et executee",
+    p70_approuve_partiel: "operation approuvee, executee en partie",
+    p70_approval_requise: "une approbation est necessaire",
+    await_choice: "en attente de votre choix",
+    need_approval: "une autorisation est necessaire pour continuer",
+    approval_denied: "refus de l operateur",
+    denied: "refuse par vous",
+    plan_mode: "refuse : session en mode plan (lecture seule)",
+    max_iters: "arrete : nombre maximum d etapes atteint",
+    loop: "arrete : memes appels repetes sans resultat",
+    edit_without_effect: "arrete : deux editions de suite n ont rien change au fichier",
+    build_fix: "arrete : trop d echecs de suite sur la meme construction",
+    declared: "arrete : le modele a declare avoir termine sans preuve sur le disque",
+    aborted: "arrete a votre demande",
+    context: "arrete : contexte sature",
+    budget: "arrete : budget de temps ou d appels atteint",
+    runtime_offline: "le moteur d IA ne repond pas",
+    runtime_busy: "le moteur d IA est occupe",
+    no_model: "aucun modele charge",
+    model_loading: "chargement du modele en cours",
+    no_project: "aucun projet ouvert",
+    bad_project: "le dossier du projet est introuvable",
+    outside: "cible hors du projet ouvert",
+    outside_project: "cible hors du projet ouvert",
+    protected: "cible protegee : confirmation explicite exigee",
+    not_found: "cible introuvable",
+    not_read: "le fichier n a pas ete lu d abord",
+    ambiguous: "plusieurs cibles correspondent : il faut choisir",
+    already_exists: "la cible existe deja",
+    no_git: "ce dossier n est pas un depot git",
+    git_absent: "git est introuvable sur cette machine",
+    TERMINE: "termine",
+    PARTIEL: "partiel",
+    ECHEC: "echec",
+    ANNULE: "annule",
+    EN_ATTENTE: "en attente de votre choix",
+    ATTENTE: "en attente de votre choix",
+    already_done: "deja execute (rien a refaire)",
+    done: "termine",
+    error: "echec",
+    ok: "reussi",
+};
+function libelle(code) {
+  var s = String(code == null ? "" : code).trim();
+  if (!s) return "";
+  if (LIBELLES[s]) return LIBELLES[s];
+  var m = s.match(/^([A-Za-z0-9_]+)/);
+  if (m && LIBELLES[m[1]]) return LIBELLES[m[1]];
+  if (/\s/.test(s)) return s;
+  return "detail technique (voir le journal)";
+}
+
+
 function renderDone(d) {
   var a = ensureAgent();
   hideSkel();
@@ -901,6 +961,10 @@ function renderDone(d) {
   }
   a.txt.classList.remove("live");
   var box = document.createElement("div");
+
+  // R23-1 : le modele repond -> les lignes rouges "modele absent / en chargement"
+  // disparaissent. Un succes ne laisse pas une erreur a l ecran.
+  try { if (d.status === "TERMINE" || d.modelReady === true) clearModelErrors(); } catch (_) {}
   box.className = "donebox";
   var cls = d.status === "TERMINE" ? "ok" : (d.status === "PARTIEL" ? "warn" : "err");
   var hd = document.createElement("div");
@@ -912,7 +976,10 @@ function renderDone(d) {
   // P72-D19 : jamais de code interne a l ecran. Le moteur joint la phrase
   // francaise (statusText/reasonText) ; on ne retombe sur le code brut que si
   // le serveur est ancien (et on le signale entre parentheses).
-  h.textContent = (d.statusText || d.status || "") + (d.mode ? " (" + d.mode + ")" : "");
+  // R23-5 : filet de securite. Le moteur fournit deja statusText (P72-D19) ;
+  // s il manque, la table francaise traduit, et un code vraiment inconnu
+  // devient "detail technique (voir le journal)" - jamais le code brut.
+  h.textContent = libelle(d.statusText || d.status || "") + (d.mode ? " (" + libelle(d.mode) + ")" : "");
   hd.appendChild(n);
   hd.appendChild(h);
   box.appendChild(hd);
@@ -924,7 +991,7 @@ function renderDone(d) {
     var r = document.createElement("div");
     r.className = "reason";
     // P72 D19 : la phrase francaise d abord, le code brut seulement s il manque.
-    r.textContent = d.reasonText || d.reason;
+    r.textContent = libelle(d.reasonText || d.reason);  // R23-5 : jamais de code brut
     box.appendChild(r);
   }
   // P65-A1: tour sans reponse utilisable -> le moteur l'a declare ECHEC et
@@ -1068,6 +1135,17 @@ function renderDone(d) {
   parts = {};
   stick();
 }
+// R23-1 : retire les lignes d erreur liees au modele (jamais les autres).
+function clearModelErrors() {
+  try {
+    var host = ensureAgent();
+    var nodes = host.bubble.querySelectorAll('[data-modelerr="1"]');
+    for (var i = 0; i < nodes.length; i++) {
+      if (nodes[i] && nodes[i].parentNode) nodes[i].parentNode.removeChild(nodes[i]);
+    }
+  } catch (_) {}
+}
+
 function renderError(msg) {
   var a = ensureAgent();
   hideSkel();
@@ -1087,6 +1165,11 @@ function renderError(msg) {
     rb.addEventListener("click", function() { post({ type: "send", text: lastUserText }); });
     d.appendChild(rb);
   }
+    // R23-1 : une erreur "modele absent / en chargement" n est PAS une panne :
+    // on la marque pour pouvoir la retirer des que le modele est pret.
+    try {
+      if (/mod(le|\u00e8le)|chargement/i.test(String(msg || ""))) d.setAttribute("data-modelerr", "1");
+    } catch (_) {}
   a.bubble.appendChild(d);
   stick();
 }

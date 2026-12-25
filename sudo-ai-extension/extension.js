@@ -58,6 +58,13 @@ let agentBarTimer = null;         // P27: agent server state refresh
  */
 async function activate(ctx) {
     try { setExtensionContext(ctx); } catch (_) { /* secrets bridge */ }
+    // R23-7 : chrono de demarrage de l extension (jamais bloquant, aucun reseau).
+    let chronoExt = null;
+    try {
+      const chronoMod = require('../sudo-agent/src/startup');
+      chronoExt = new chronoMod.Chrono({ nom: 'extension' });
+    } catch (_) { chronoExt = null; }
+    const jExtension = chronoExt ? chronoExt.debut('extension') : null;
     context = ctx;
     console.log('Sudo AI extension activating...');
     console.log('Sudo Studio Enterprise - Activation starting...');
@@ -81,6 +88,7 @@ async function activate(ctx) {
         registerProviders();
 
         // Register all commands (synchronous)
+        if (chronoExt) { try { chronoExt.fin(jExtension, 'fournisseurs et commandes enregistres'); } catch (_) {} }
         registerCommands();
 
         // P38-a: reveal the Sudo container once per extension version, so a
@@ -574,7 +582,8 @@ async function autoStartRuntimeDirect() {
             console.error(`[Runtime] Process error: ${err.message}`);
             if (err.code === 'ENOENT') {
                 vscode.window.showErrorMessage(
-                    '❌ Python non trouvé. Installez Python 3.11+ puis relancez VS Code.',
+                    // R23-6 : le nom affiche a l ecran est celui du produit (Sudo Studio), pas VS Code.
+                    '❌ Python non trouvé. Installez Python 3.11+ puis relancez Sudo Studio.',
                     'Télécharger Python'
                 ).then(sel => {
                     if (sel === 'Télécharger Python') {

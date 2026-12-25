@@ -261,11 +261,39 @@ function richNotFound(tool, ctx, r, fallbackRel) {
   return { ok: false, code: 'not_found', error: tool + ': ' + pmap.formatNotFound(r.rel || fallbackRel, hint) };
 }
 
+// R1 : un refus dit ce qui est refuse, en francais, sans prefixe d outil
+// anglais colle devant une raison francaise. Si la raison est deja un
+// "Refus : ..." (boundary), on la rend telle quelle.
+const OUTIL_FR = {
+  read: 'lecture', list: 'listage', glob: 'recherche de fichiers',
+  grep: 'recherche dans les fichiers', write: 'ecriture', edit: 'modification',
+  patch: 'application de correctif', append: 'ajout', mkdir: 'creation de dossier',
+  delete: 'suppression', rename: 'renommage', copy_project: 'copie du projet',
+  bash: 'commande', exec_start: 'commande', restore: 'restauration',
+};
+function refusOutil(nomOutil, raison) {
+  const r = String(raison == null ? '' : raison).trim();
+  if (/^Refus\s*:/i.test(r)) return r;
+  const nom = OUTIL_FR[String(nomOutil)] || String(nomOutil);
+  return 'Refus (' + nom + ') : ' + r;
+}
+// R23-3 : pendant une correction d audit ("corrige"), un fichier d exemple
+// n est JAMAIS modifie. Ce n est pas un secret (voir biz.isTemplateFile) et le
+// modele tournait en rond dessus. Hors correction d audit, rien ne change.
+function refusFichierExemple(ctx, toolName, rel) {
+  if (!ctx || !ctx.autoFix) return null;
+  let estModele = false;
+  try { estModele = require('./biz').isTemplateFile(rel); } catch (_) { estModele = false; }
+  if (!estModele) return null;
+  return refusOutil(toolName, 'pendant une correction d audit, un fichier d exemple (.example, .sample, .template, .dist) n est jamais modifie : ' +
+    rel + '. Ce n est pas un secret. Il est signale a part et laisse intact. Rien n a ete modifie.');
+}
+
 async function hRead(ctx, args, resolved) {
   const file = args.file;
   if (typeof file !== 'string' || !file.trim()) return { ok: false, code: 'bad_args', error: 'read: file requis.' };
   const r = resolved;
-  if (!r.ok) return { ok: false, code: r.code, error: 'read refuse: ' + r.reason };
+  if (!r.ok) return { ok: false, code: r.code, error: refusOutil('read', r.reason) };
   let buf = null;
   try { buf = fs.readFileSync(r.abs); }
   catch (_) { return richNotFound('read', ctx, r, '.'); }
@@ -290,7 +318,7 @@ async function hRead(ctx, args, resolved) {
 
 async function hList(ctx, args, resolved) {
   const r = resolved;
-  if (!r.ok) return { ok: false, code: r.code, error: 'list refuse: ' + r.reason };
+  if (!r.ok) return { ok: false, code: r.code, error: refusOutil('list', r.reason) };
   let st = null;
   try { st = fs.statSync(r.abs); } catch (_) { return richNotFound('list', ctx, r, '.'); }
   if (!st.isDirectory()) return { ok: false, code: 'not_dir', error: 'list: pas un dossier : ' + r.rel };
@@ -315,7 +343,7 @@ async function hGlob(ctx, args, resolved) {
   const pattern = args.pattern;
   if (typeof pattern !== 'string' || !pattern.trim()) return { ok: false, code: 'bad_args', error: 'glob: pattern requis.' };
   const r = resolved;
-  if (!r.ok) return { ok: false, code: r.code, error: 'glob refuse: ' + r.reason };
+  if (!r.ok) return { ok: false, code: r.code, error: refusOutil('glob', r.reason) };
   let re = null;
   try { re = globToRegExp(pattern.trim()); } catch (_) { return { ok: false, code: 'bad_pattern', error: 'glob: motif invalide.' }; }
   const limit = Math.min(1000, Math.max(1, parseInt(args.limit, 10) || MAX_GLOB));
@@ -338,7 +366,7 @@ async function hGrep(ctx, args, resolved) {
   const pattern = args.pattern;
   if (typeof pattern !== 'string' || !pattern) return { ok: false, code: 'bad_args', error: 'grep: pattern requis.' };
   const r = resolved;
-  if (!r.ok) return { ok: false, code: r.code, error: 'grep refuse: ' + r.reason };
+  if (!r.ok) return { ok: false, code: r.code, error: refusOutil('grep', r.reason) };
   let re = null;
   try { re = new RegExp(pattern, 'm'); } catch (_) { return { ok: false, code: 'bad_pattern', error: 'grep: expression invalide.' }; }
   const limit = Math.min(500, Math.max(1, parseInt(args.limit, 10) || MAX_GREP));
@@ -371,7 +399,7 @@ async function hAppend(ctx, args, resolved) {
     motif: qa2.motif, valeurAtteinte: qa2.valeurAtteinte, limite: qa2.limite };
   if (args.content.length > 2 * 1024 * 1024) return { ok: false, code: 'too_big', error: 'append: contenu trop volumineux.' };
   const r = resolved;
-  if (!r.ok) return { ok: false, code: r.code, error: 'append refuse: ' + r.reason };
+  if (!r.ok) return { ok: false, code: r.code, error: refusOutil('append', r.reason) };
   let oldText = '';
   let existed = false;
   try {
@@ -397,7 +425,7 @@ async function hAppend(ctx, args, resolved) {
 
 async function hMkdir(ctx, args, resolved) {
   const r = resolved;
-  if (!r.ok) return { ok: false, code: r.code, error: 'mkdir refuse: ' + r.reason };
+  if (!r.ok) return { ok: false, code: r.code, error: refusOutil('mkdir', r.reason) };
   try {
     const st = fs.statSync(r.abs);
     if (!st.isDirectory()) return { ok: false, code: 'is_file', error: 'mkdir refuse : ' + r.rel + ' est un fichier.' };
@@ -492,7 +520,7 @@ async function hWrite(ctx, args, resolved) {
     motif: qw.motif, valeurAtteinte: qw.valeurAtteinte, limite: qw.limite };
   if (args.content.length > 2 * 1024 * 1024) return { ok: false, code: 'too_big', error: 'write: contenu trop volumineux.' };
   const r = resolved;
-  if (!r.ok) return { ok: false, code: r.code, error: 'write refuse: ' + r.reason };
+  if (!r.ok) return { ok: false, code: r.code, error: refusOutil('write', r.reason) };
   let exists = false;
   try { exists = fs.statSync(r.abs).isFile(); } catch (_) { exists = false; }
   if (exists) {
@@ -559,7 +587,7 @@ async function hEdit(ctx, args, resolved) {
   if (typeof args.old !== 'string' || !args.old) return { ok: false, code: 'bad_args', error: 'edit: old (chaine exacte) requis.' };
   if (typeof args.new !== 'string') return { ok: false, code: 'bad_args', error: 'edit: new (string) requis.' };
   const r = resolved;
-  if (!r.ok) return { ok: false, code: r.code, error: 'edit refuse: ' + r.reason };
+  if (!r.ok) return { ok: false, code: r.code, error: refusOutil('edit', r.reason) };
   let text = null;
   try { text = fs.readFileSync(r.abs, 'utf8'); } catch (_) { return richNotFound('edit', ctx, r, '.'); }
 
@@ -713,7 +741,7 @@ async function hBash(ctx, args, resolved) {
   if (typeof command !== 'string' || !command.trim()) return { ok: false, code: 'bad_args', error: 'bash: command requise.' };
   if (command.length > 8000) return { ok: false, code: 'too_big', error: 'bash: commande trop longue.' };
   const r = resolved;
-  if (!r.ok) return { ok: false, code: r.code, error: 'bash refuse (dossier) : ' + r.reason };
+  if (!r.ok) return { ok: false, code: r.code, error: refusOutil('bash', r.reason) };
   let st = null;
   try { st = fs.statSync(r.abs); } catch (_) { return { ok: false, code: 'not_found', error: 'bash: dossier introuvable.' }; }
   if (!st.isDirectory()) return { ok: false, code: 'not_dir', error: 'bash: pas un dossier.' };
@@ -816,7 +844,7 @@ async function hExecStart(ctx, args, resolved) {
   if (typeof command !== 'string' || !command.trim()) return { ok: false, code: 'bad_args', error: 'exec_start: command requise.' };
   if (command.length > 8000) return { ok: false, code: 'too_big', error: 'exec_start: commande trop longue.' };
   const r = resolved;
-  if (!r.ok) return { ok: false, code: r.code, error: 'exec_start refuse (dossier) : ' + r.reason };
+  if (!r.ok) return { ok: false, code: r.code, error: refusOutil('exec_start', r.reason) };
   let st = null;
   try { st = fs.statSync(r.abs); } catch (_) { return { ok: false, code: 'not_found', error: 'exec_start: dossier introuvable.' }; }
   if (!st.isDirectory()) return { ok: false, code: 'not_dir', error: 'exec_start: pas un dossier.' };
@@ -1066,7 +1094,7 @@ async function hTodo(ctx, args) {
 // l'approbation du tour + la corbeille + le refus des cibles protegees.
 async function hDelete(ctx, args, resolved) {
   const r = resolved;
-  if (!r.ok) return { ok: false, code: r.code, error: 'delete refuse: ' + r.reason };
+  if (!r.ok) return { ok: false, code: r.code, error: refusOutil('delete', r.reason) };
   let st = null;
   try { st = fs.statSync(r.abs); } catch (_) { return richNotFound('delete', ctx, r, '.'); }
   if (st.isFile()) {
@@ -1112,7 +1140,7 @@ async function hDelete(ctx, args, resolved) {
 // The target counts as created (honest undo removes it on restore).
 async function hRename(ctx, args, resolved) {
   const r = resolved;
-  if (!r.ok) return { ok: false, code: r.code, error: 'rename refuse (source) : ' + r.reason };
+  if (!r.ok) return { ok: false, code: r.code, error: refusOutil('rename', r.reason) };
   if (typeof args.to !== 'string' || !args.to.trim()) return { ok: false, code: 'bad_args', error: 'rename: to (nouveau chemin) requis.' };
   let st = null;
   try { st = fs.statSync(r.abs); } catch (_) { return richNotFound('rename', ctx, r, '.'); }
@@ -1122,7 +1150,7 @@ async function hRename(ctx, args, resolved) {
     return { ok: false, code: 'not_read', error: 'rename refuse : ' + r.rel + ' n\'a pas ete lu pendant la session. Lisez-le d\'abord.' };
   }
   const rt = resolveInRoot(ctx.root, args.to);
-  if (!rt.ok) return { ok: false, code: rt.code, error: 'rename refuse (cible) : ' + rt.reason };
+  if (!rt.ok) return { ok: false, code: rt.code, error: refusOutil('rename', rt.reason) };
   let targetExists = false;
   try { targetExists = fs.statSync(rt.abs).isFile() || fs.statSync(rt.abs).isDirectory(); } catch (_) { targetExists = false; }
   if (targetExists) return { ok: false, code: 'exists', error: 'rename refuse : la cible existe deja : ' + rt.rel + '.' };
@@ -1547,7 +1575,11 @@ async function executeMcpTool(ctx, toolName, args, opts, t0) {
   if (!server || !tool) {
     return { status: 'error', reason: 'nom d\'outil MCP invalide : ' + String(toolName).slice(0, 60), code: 'bad_args' };
   }
-  if (!ctx.root) return { status: 'denied', reason: 'aucun dossier de projet sur cette session.', code: 'no_project' };
+  // R1 : pas de projet ouvert -> refus nomme, jamais un message technique.
+  if (!ctx.root) {
+    const msgOuvrir = (() => { try { return require('./boundary').MSG_OUVRIR; } catch (_) { return 'Aucun projet ouvert : ouvrez un dossier de projet (Fichier > Ouvrir un dossier), puis relancez.'; } })();
+    return { status: 'denied', reason: msgOuvrir + ' Rien n a ete modifie.', code: 'no_project' };
+  }
   {
     let cfgE = null;
     try { cfgE = mcpMod.loadConfig(ctx.home)[server]; } catch (_) { cfgE = null; }
@@ -1860,11 +1892,15 @@ async function executeTool(ctx, toolName, args, opts) {
   // the boundary/approval pipeline, because they never touch a project path:
   // devops_generate only RETURNS content, the write stays approval-gated.
   if (def.platform) return executePlatform(ctx, toolName, args, t0);
-  if (!ctx.root) return { status: 'denied', reason: 'aucun dossier de projet sur cette session.', code: 'no_project' };
+  // R1 : pas de projet ouvert -> refus nomme, jamais un message technique.
+  if (!ctx.root) {
+    const msgOuvrir = (() => { try { return require('./boundary').MSG_OUVRIR; } catch (_) { return 'Aucun projet ouvert : ouvrez un dossier de projet (Fichier > Ouvrir un dossier), puis relancez.'; } })();
+    return { status: 'denied', reason: msgOuvrir + ' Rien n a ete modifie.', code: 'no_project' };
+  }
 
   // P26-a: plan mode refuses mutating tools (clear refusal, no poisoning).
   if (ctx.mode === 'plan' && PLAN_REFUSED.indexOf(toolName) !== -1) {
-    const reason = toolName + ' refuse : session en mode PLAN (proposition only, lecture seule). Basculez en mode BUILD pour modifier.';
+    const reason = refusOutil(toolName, 'session en mode PLAN (proposition seulement, lecture seule). Basculez en mode BUILD pour modifier.');
     recordCall(ctx, toolName, args, false, 'plan_mode', Date.now() - t0, reason);
     if (ctx.log) { try { ctx.log.info('tool plan-refused', { session: ctx.sessionId, tool: toolName }, ctx.corr); } catch (_) {} }
     return { status: 'denied', reason, code: 'plan_mode' };
@@ -1896,9 +1932,32 @@ async function executeTool(ctx, toolName, args, opts) {
     resolved = resolveInRoot(ctx.root, raw);
     if (!resolved.ok) {
       recordCall(ctx, toolName, args, false, resolved.code, Date.now() - t0);
-      return { status: 'denied', reason: toolName + ' refuse : ' + resolved.reason, code: resolved.code };
+      // R1 : la raison porte deja le refus en francais (nomme la cible, dit que
+      // rien n a ete modifie). On ne colle pas un nom d outil anglais devant.
+      return { status: 'denied', reason: refusOutil(toolName, resolved.reason), code: resolved.code };
     }
   }
+
+  // R23-3 : correction d audit -> jamais de modification d un fichier d exemple.
+
+  if (resolved && resolved.ok && ['write', 'edit', 'patch', 'append'].indexOf(toolName) !== -1) {
+
+    const refusEx = refusFichierExemple(ctx, toolName, resolved.rel);
+
+    if (refusEx) {
+
+      const callEx = recordCall(ctx, toolName, args, false, 'template_file', Date.now() - t0, refusEx);
+
+      callEx.error = refusEx;
+
+      if (ctx.log) { try { ctx.log.info('fichier d exemple preserve', { session: ctx.sessionId, tool: toolName, rel: resolved.rel }, ctx.corr); } catch (_) {} }
+
+      return { status: 'denied', reason: refusEx, code: 'template_file', call: callEx };
+
+    }
+
+  }
+
 
   // 2. Create-only gate (P52): `write` creates, never overwrites (use
   // edit/append on existing files). Runs BEFORE permissions: even an

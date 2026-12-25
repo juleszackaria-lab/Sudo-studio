@@ -239,6 +239,20 @@ function parseDeps(root) {
   return { npm, pip, uncovered: uncovered.slice(0, 50) };
 }
 
+// R23-3 : un fichier d EXEMPLE n est pas une fuite. backend/.env.example contient
+// volontairement "CLE_API=a-remplir" : ce n est pas un secret, et "corrige" ne
+// doit JAMAIS le modifier (le modele tournait en rond dessus).
+const TEMPLATE_RE = /(\.example|\.sample|\.template|\.dist)$/i;
+const TEMPLATE_RE2 = /(\.example|\.sample|\.template|\.dist)\./i;
+function isTemplateFile(rel) {
+  const r = String(rel || '').replace(/\\/g, '/');
+  const base = r.split('/').pop() || '';
+  if (TEMPLATE_RE.test(base)) return true;
+  if (TEMPLATE_RE2.test(base)) return true;
+  if (/^(example|sample|template)\./i.test(base)) return true;
+  return false;
+}
+
 function scanSecrets(root) {
   const w = walkFiles(root, { maxFiles: 2000, maxBytes: 256 * 1024 });
   const findings = [];
@@ -253,7 +267,12 @@ function scanSecrets(root) {
         let m = null;
         try { m = p.re.exec(line); } catch (_) { m = null; }
         if (m) {
+          // R23-3 : dans un fichier d exemple, ce n est pas un secret avere :
+          // confiance basse, et AUCUNE correction automatique.
+          const exemple = isTemplateFile(f.rel);
           findings.push({ rel: f.rel, line: i + 1, label: p.label,
+            template: exemple, confidence: exemple ? 'low' : 'high',
+            autoFixable: !exemple,
             hint: String(m[0]).slice(0, 4) + '...' + ' (' + m[0].length + ' car.)' });
           break;
         }
@@ -285,7 +304,11 @@ function secaudit(root) {
   };
   check('npm', deps.npm);
   check('pip', deps.pip);
-  return { secrets: sec.findings, secretFiles: sec.filesScanned, secretsCapped: sec.capped,
+  // R23-3 : les fichiers d exemple sont comptes A PART. Ils ne pesent pas dans le
+  // score et ne declenchent jamais de correction.
+  const secretsAveres = sec.findings.filter((x) => !x.template);
+  const modeles = sec.findings.filter((x) => x.template);
+  return { secrets: secretsAveres, secretsModeles: modeles, secretFiles: sec.filesScanned, secretsCapped: sec.capped,
     deps: { npm: Object.keys(deps.npm).length, pip: Object.keys(deps.pip).length },
     advisories, uncovered: deps.uncovered,
     db: { generatedAt: ADVISORY_DB.generatedAt, entries: ADVISORY_DB.advisories.length, note: ADVISORY_DB.note },
@@ -597,7 +620,7 @@ function sdkInstall(id, opts) {
   });
 }
 
-module.exports = {
+module.exports = { isTemplateFile,
   mkignorePlan,
   analyze, secaudit, mkignore, detectStacks, ci, ciPathFor, doctor, probe,
   sdkStatus, sdkInstall, sdkById, sdkSplitWin, SDKS, ADVISORY_DB,

@@ -192,7 +192,7 @@ function createApp(opts) {
     const isApprovalPoll = req.method === 'GET' && /^\/sessions\/[A-Za-z0-9_-]{1,64}\/approvals$/.test(p);
     const isPoll = isApprovalPoll ||
       (req.method === 'GET' && (/^\/jobs(\?|$)/.test(p) || /^\/extensions\//.test(p) ||
-        p === '/health' || p === '/sessions' || p === '/permissions' || p === '/providers' || p === '/tools'));
+        p === '/health' || p === '/sessions' || p === '/permissions' || p === '/providers' || p === '/tools' || p === '/profile'));
     const done = (code) => {
       if (!log) return;
       try {
@@ -211,14 +211,26 @@ function createApp(opts) {
     const mMode = p.match(/^\/sessions\/([A-Za-z0-9_-]{1,64})\/mode$/);
 
     const toolRoot = (projectRoot) => {
-      if (!projectRoot || typeof projectRoot !== 'string') return { ok: false, error: 'aucun dossier de projet sur cette session.' };
+      // R1 : pas de projet ouvert -> refus nomme, avec la marche a suivre.
+      if (!projectRoot || typeof projectRoot !== 'string') {
+        return { ok: false, code: 'no_project',
+          error: 'Aucun projet ouvert : ouvrez un dossier de projet (Fichier > Ouvrir un dossier), puis relancez. Rien n a ete modifie.' };
+      }
       try {
         const st = require('fs').statSync(projectRoot);
-        if (!st.isDirectory()) return { ok: false, error: 'dossier de projet invalide.' };
+        if (!st.isDirectory()) {
+          return { ok: false, code: 'bad_project',
+            error: 'Le dossier du projet n est pas un dossier : ' + String(projectRoot).slice(0, 200) + '. Rien n a ete modifie.' };
+        }
         let real = projectRoot;
         try { real = require('fs').realpathSync(projectRoot); } catch (_) {}
         return { ok: true, root: real };
-      } catch (_) { return { ok: false, error: 'dossier de projet invalide.' }; }
+      } catch (_) {
+        // R1 : le dossier a disparu (ou n est pas lisible) : on le dit, et on
+        // ne travaille jamais ailleurs.
+        return { ok: false, code: 'bad_project',
+          error: 'Le dossier du projet n existe plus sur le disque : ' + String(projectRoot).slice(0, 200) + '. Rien n a ete modifie.' };
+      }
     };
     const rulesFor = (sessionId, root) => {
       if (!sessionRules.has(sessionId)) sessionRules.set(sessionId, new Set());
@@ -241,6 +253,38 @@ function createApp(opts) {
         done(200); return;
       }
       if (req.method === 'GET' && p === '/providers') { sendJson(res, 200, { providers: [publicProvider(provider)], issue: providerIssue }); done(200); return; }
+
+      // R23-4 : le bouton Profil lit LA MEME source que l agent. Avant, il
+      // ouvrait un fichier de son cote et affichait "fichier introuvable"
+      // pendant que l agent, lui, avait bien un profil et sa raison.
+      if (req.method === 'GET' && p === '/profile') {
+        let corps = null;
+        try {
+          const m = contexteMateriel(provider && provider.cfg ? provider.cfg : provider); // R23-4: meme source que l agent
+          const pr = (m && m.profil) || null;
+          corps = {
+            profile: pr ? pr.id : null,
+            libelle: pr ? pr.libelle : 'profil indeterminable',
+            raison: pr ? pr.raison : 'profil non calcule',
+            source: pr ? pr.source : 'aucune',
+            avertissement: pr ? pr.avertissement : null,
+            fenetre_sure: pr ? pr.fenetre_sure : null,
+            budget_prompt_pct: pr ? pr.budget_prompt_pct : null,
+            protocole: pr ? pr.protocole : null,
+            ligne: (m && m.profilLine) || null,
+            fichier: (() => { try { return profilesMod.FILE; } catch (_) { return null; } })(),
+            fichier_lu: (() => { try { profilesMod.load(); return true; } catch (_) { return false; } })(),
+            model: (m && m.model) || null,
+            hardware: (m && m.hardwareLine) || null,
+            recommandation: (m && m.recommandationLine) || null,
+          };
+        } catch (e) {
+          corps = { profile: null, libelle: 'profil indeterminable',
+            raison: 'lecture du profil impossible : ' + String((e && e.message) || e).slice(0, 160),
+            source: 'aucune', fichier_lu: false };
+        }
+        sendJson(res, 200, corps); done(200); return;
+      }
       // -- E2-1 : materiel, profil choisi et sa raison, modele recommande ----
       // Lecture seule, aucune sonde reseau ici (la sonde du fournisseur est un
       // acte explicite : POST /provider/probe).
@@ -430,8 +474,18 @@ function createApp(opts) {
         // waits (<=60s, "Runtime restarting, attempt n/5" events) for the
         // supervised restart, then resumes the turn transparently.
         let pre = null;
-        try { pre = await probeProvider(provider, { timeoutMs: 4000 }); }
-        catch (e) { pre = { ok: false, code: 'provider_error', error: String((e && e.message) || e) }; }
+        // R23-5 : "1+1" et "2+298" se calculent SANS modele. Exiger un runtime
+        // vivant pour ca faisait partir le flux en attente du runtime, puis en
+        // erreur, avant meme d atteindre le calcul : rien ne s affichait.
+        let sansModele = false;
+        try { sansModele = require('./calc').isCalc(String(prompt || '')); } catch (_) { sansModele = false; }
+        if (sansModele) {
+          pre = { ok: true, code: 'ok', sansModele: true };
+          if (log) { try { log.info('demande traitable sans modele : pas d attente runtime', { session: id }, corr); } catch (_) {} }
+        } else {
+          try { pre = await probeProvider(provider, { timeoutMs: 4000 }); }
+          catch (e) { pre = { ok: false, code: 'provider_error', error: String((e && e.message) || e) }; }
+        }
         // P72 : une demande LOCALE (operation de base, consigne composee,
         // "annule le run", audit sans correction) ne depend pas du fournisseur.
         // On calcule donc cette reponse AVANT de refuser le tour pour cause de
@@ -1110,6 +1164,22 @@ function startFromEnv() {
   });
 
   app.server.listen(parsed.port, HOST, () => {
+
+    try {
+
+      // R23-7 : duree des phases de demarrage, journalisee a part
+
+      // (logs/startup.jsonl). On n ecrit PAS dans le journal v1 ici :
+
+      // sa premiere ligne doit rester la banniere de session (P21).
+
+      const chronoMod = require('./startup');
+
+      const ch = new chronoMod.Chrono({ nom: 'agent', home: process.env.SUDO_STUDIO_HOME });
+
+      ch.fin({ nom: 'agent', t: Number(process.env.SUDO_AGENT_T0) || (Date.now() - process.uptime() * 1000) }, 'pret sur le port ' + (parsed ? parsed.port : '?'));
+
+    } catch (_) { /* un journal ne retarde jamais un demarrage */ }
     const addr = app.server.address();
     const port = addr && addr.port ? addr.port : parsed.port;
     try {

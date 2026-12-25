@@ -347,7 +347,11 @@ function evaluateBash(cmd, opts = {}) {
             const r = resolveToken(root, tok, platform);
             if (!r) continue; // unresolvable -> human decides
             if (r.outside || !r.abs) {
-                return { verdict: 'deny', reason: 'chemin hors projet: ' + tok.slice(0, 60) };
+                // R1 : refus honnete. Le confinement STRICT vaut pour les outils de
+                // fichiers ; un shell, lui, n'est pas enferme : on le dit au lieu
+                // de pretendre le contraire.
+                return { verdict: 'deny', reason: 'Refus : ' + String.fromCharCode(34) + tok.slice(0, 60) + String.fromCharCode(34) +
+                    ' designe un chemin hors du projet ouvert. Rien n a ete lance (le confinement strict vaut pour les outils de fichiers, pas pour un shell).' };
             }
             const real = resolveLinks(root, r.abs, r.flavor);
             if (!isInsideProject(root, real, r.flavor)) {
@@ -356,7 +360,11 @@ function evaluateBash(cmd, opts = {}) {
                 if (real !== r.abs) {
                     return { verdict: 'deny', reason: 'lien symbolique hors projet: ' + tok.slice(0, 60) };
                 }
-                return { verdict: 'deny', reason: 'chemin hors projet: ' + tok.slice(0, 60) };
+                // R1 : refus honnete. Le confinement STRICT vaut pour les outils de
+                // fichiers ; un shell, lui, n'est pas enferme : on le dit au lieu
+                // de pretendre le contraire.
+                return { verdict: 'deny', reason: 'Refus : ' + String.fromCharCode(34) + tok.slice(0, 60) + String.fromCharCode(34) +
+                    ' designe un chemin hors du projet ouvert. Rien n a ete lance (le confinement strict vaut pour les outils de fichiers, pas pour un shell).' };
             }
             const zone = sensitiveZone(real, r.flavor);
             if (zone) return { verdict: 'deny', reason: 'acces zone sensible: ' + zone };
