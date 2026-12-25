@@ -160,8 +160,13 @@ function reconnaitre(prompt) {
   }
 
   // 6. dependances
+  // R24 : "module" a ete RETIRE de cette liste. En francais courant, "ajoute un
+  // module de calcul au projet" demande du CODE, pas une dependance npm : la
+  // regle detournait la demande vers dep_add, qui reclamait ensuite un nom de
+  // paquet. Les vraies demandes de dependance disent dependance/dependency/
+  // paquet/package/librairie (cf. test-e4-6, qui les verifie toutes).
   if (/\b(ajoute|ajouter|ajoutez|add|installe|installer)\b/.test(t) &&
-      /\b(dependance|dependency|paquet|package|module|librairie)\b/.test(t)) {
+      /\b(dependance|dependency|paquet|package|librairie)\b/.test(t)) {
     if (/\b(installe|installer|install|npm i|yarn|pip install)\b/.test(t) && !/\bmanifeste\b/.test(t)) {
       return question('Ajouter au manifeste ne lance aucune installation. Voulez-vous seulement ' +
         'modifier le manifeste (aucun reseau) ?', 'dep_add');

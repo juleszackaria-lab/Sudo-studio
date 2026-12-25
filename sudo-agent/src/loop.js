@@ -584,12 +584,22 @@ async function runTurn(opts) {
       // chercher-remplacer, dependances). Elles passent par les OUTILS reels :
       // approbation de l operateur, journal, verdict, quotas E4-5. Aucun appel
       // modele, et une demande incomplete rend une QUESTION.
+      // R24 : les outils du chemin rapide doivent recevoir un contexte COMPLET,
+      // racine du projet comprise. Avant, opts.toolsCtx (home/pending/sessionRules/
+      // waiters, sans root) etait passe tel quel : toute operation approuvee du
+      // chemin rapide (dependances, chercher-remplacer, git...) echouait sur
+      // "aucun dossier de projet sur cette session" alors que la session AVAIT
+      // un projet ouvert. La racine etait pourtant connue deux lignes plus haut.
+      const ctxOutils70 = Object.assign({}, opts.toolsCtx || {}, {
+        root: root70, sessionId: sessionId, session: session, store: store,
+        log: log, corr: corr, home: homeOf(opts.toolsCtx),
+      });
       if (!fr || !fr.handled) {
         try {
           const cap2 = require('./capabilities2');
           const fr2 = await cap2.tenter({
             prompt: prompt, root: root70, approve: !!opts.approve,
-            executer: (t, a) => executeTool(opts.toolsCtx || {}, t, a, {}),
+            executer: (t, a) => executeTool(ctxOutils70, t, a, {}),
           });
           if (fr2 && fr2.handled) {
             fr = fr2;
@@ -755,7 +765,7 @@ async function runTurn(opts) {
         // meme approbation (aucun deuxieme systeme d'accord).
         const ex = (fr.hold && fr.hold.cap2)
           ? await require('./capabilities2').executerApprouve(fr.hold, {
-              executer: (t, a) => executeTool(opts.toolsCtx || {}, t, a, { preApproved: true }),
+              executer: (t, a) => executeTool(ctxOutils70, t, a, { preApproved: true }),
             })
           : p70fast.executeApproved(fr.hold, { sessionId: sessionId });
         const calls = callsOfFacts(ex.facts || {});
