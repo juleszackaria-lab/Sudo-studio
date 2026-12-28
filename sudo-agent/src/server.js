@@ -625,6 +625,13 @@ function createApp(opts) {
           effDecision = 'once';
           deployNote = 'deploiement : approbation unique imposee (aucune regle memorisee).';
         }
+        // R4-2d : une approbation de niveau DANGER (cible dans .git, node_modules,
+        // hors du projet...) n'est JAMAIS memorisee, ni en session ni en projet :
+        // usage unique, la cible reste affichee dans la demande.
+        if (pend.request && pend.request.danger && (decision === 'session' || decision === 'project')) {
+          effDecision = 'once';
+          deployNote = 'cible dangereuse (' + pend.request.danger + ') : approbation unique, rien n est memorise.';
+        }
         if (log) { try { log.info('approval decision', { session: mAppr[1], request: body.requestId, decision, effDecision, tool: pend.request.tool }, corr); } catch (_) {} }
         if (decision === 'deny') {
           // P52: a paused turn owns this request: hand the refusal over.

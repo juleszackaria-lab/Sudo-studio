@@ -166,7 +166,10 @@ function analyzeStep(rawText, prevFile) {
   }
   // 2. delete: explicit file or pronoun ("supprime-le", "supprime le X").
   m = text.match(/(?:supprime[r|z|s]?|efface[r]?|delete|remove)\s+(?:le\s+fichier\s+|le\s+|la\s+|les\s+|l')?(\S+)/i);
-  if (m && ['le', 'la', 'les'].indexOf(m[1]) === -1) {
+  // R4-5 : une cible de suppression doit ressembler a un fichier (extension,
+  // slash). "supprimer un article" ne designe pas le fichier "un" : sinon
+  // l'etape passe "supprime" a tort (le fichier n'existe pas).
+  if (m && ['le', 'la', 'les', 'un', 'une', 'des', 'du', 'de', 'ce', 'cet', 'cette'].indexOf(m[1]) === -1 && /[.\/\\]/.test(m[1])) {
     return { text, op: 'absent', file: cleanTail(m[1]) };
   }
   if (/\b(supprime|efface)[\s-]+(le|la|les)\b/.test(t) || (m && ['le', 'la', 'les'].indexOf(m[1]) !== -1)) {
@@ -273,6 +276,16 @@ function readText(root, rel) {
 }
 
 // Verify one analyzed step against a snapshot. Returns { ok, detail }.
+// R4-5 : vrai si l'arborescence du projet differe de l'instantane du plan.
+function changedSince(root, snap) {
+  try {
+    if (!snap || !snap.global) return false;
+    const w = ckpt.walkFiles(root, {});
+    const global = ckpt.hashContent(Buffer.from(Object.keys(w.files).sort().map((k) => k + ':' + w.files[k].hash).join('|'), 'utf8'));
+    return !!global && global !== snap.global;
+  } catch (_) { return false; }
+}
+
 function verifyStep(root, step, snap, acceptDeclared) {
   const s = step || {};
   const files = (snap && snap.files) || {};
@@ -336,7 +349,11 @@ function verifyStep(root, step, snap, acceptDeclared) {
       // Unverifiable steps are weakly accepted ONLY on declared finish
       // (done-accept sweep or a child that declared done): never mid-turn
       // (a mere read must not close them).
-      if (acceptDeclared) return { ok: true, detail: 'declare (' + String(s.weak || 'faible') + ')', weak: true };
+      // R4-5 : une declaration de fin ne solde une etape faible QUE si des
+      // fichiers ont reellement change depuis le plan. "ok." sans aucune
+      // modification ne doit jamais faire passer 10 etapes en TERMINE.
+      if (acceptDeclared && changedSince(root, snap)) return { ok: true, detail: 'declare (' + String(s.weak || 'faible') + ')', weak: true };
+      if (acceptDeclared) return { ok: false, detail: 'aucun fichier modifie depuis le plan : etape non verifiee' };
       return { ok: false, detail: 'en attente de declaration (effet non verifiable automatiquement)' };
   }
 }
@@ -554,8 +571,101 @@ function planAppendix(store, sessionId) {
   return s;
 }
 
+
+// R4-1 : une demande nouvelle ne se bloque JAMAIS sur des taches anterieures.
+// Les taches inachevees sont mises de cote (abandonnees, journalisees, et
+// memorisees dans meta.reprise) ; \"reprendre\" les reactive plus tard.
+function parkStale(store, sessionId, stale, nouvellePrompt) {
+  const ids = (stale || []).map((t) => t.id);
+  if (!ids.length) return { parked: 0 };
+  abandonTodos(store, sessionId, ids, 'mise de cote (nouvelle demande)');
+  store.update(sessionId, (s) => {
+    if (!s.meta) s.meta = {};
+    s.meta.reprise = { ids: ids.slice(), titres: (stale || []).slice(0, 10).map((t) => String(t.text || '').slice(0, 120)),
+      prompt: String(nouvellePrompt || '').slice(0, 2000), at: new Date().toISOString() };
+  });
+  return { parked: ids.length };
+}
+
+// R4-1 : \"reprendre\" (seul mot) reactive les taches mises de cote et
+// relance la demande memorisee. Toute autre consigne passe telle quelle.
+function resumeParked(store, sessionId, turnId, message) {
+  let reprise = null;
+  try { const cur = store.get(sessionId); reprise = cur && cur.meta && cur.meta.reprise; } catch (_) {}
+  if (!reprise || !Array.isArray(reprise.ids)) return null;
+  if (!/^\s*(reprendre|reprends|reprise)\s*[.!]?\s*$/i.test(String(message || ''))) return null;
+  reactivateTodos(store, sessionId, reprise.ids, turnId);
+  store.update(sessionId, (s) => { if (s.meta) delete s.meta.reprise; });
+  return { action: 'resume', effective: reprise.prompt || String(message || ''),
+    note: 'Reprise : ' + reprise.ids.length + ' tache(s) mises de cote reactivees.' };
+}
+
+
+// R4-5 : gros prompt = cahier des charges (>= 120 mots, ou >= 4 lignes
+// d'exigences, ou construction d'une application). Il ne lance PAS de
+// commande de plateforme : \"teste\", \"verifie\" y sont des exigences.
+const VERBE_EXIGENCE = /\b(cree|creer|ajoute|ajouter|implemente|implementer|ecris|ecrire|ecrivez|teste|tester|verifie|verifier|concois|concevoir|developpe|developper|construis|construire|fais|faire|mets|mettre|affiche|afficher|sauvegarde|gere|gerer|permet|doit|doivent)\b/i;
+const VERBE_CONSTRUCTION = /\b(application|appli|site|programme|logiciel|jeu|outil|projet)\b/i;
+function grosPrompt(prompt) {
+  const raw = String(prompt || '').trim();
+  const mots = raw.split(/\s+/).filter(Boolean).length;
+  const lignesExigence = raw.split(/\r?\n/).filter((l) => /^\s*([-*\u2022]|\d+[.)])\s+\S/.test(l)).length;
+  if (mots >= 120) return { gros: true, raison: mots + ' mots' };
+  if (lignesExigence >= 4) return { gros: true, raison: lignesExigence + ' lignes d exigences' };
+  if (mots >= 60 && VERBE_CONSTRUCTION.test(raw) && VERBE_EXIGENCE.test(raw)) return { gros: true, raison: 'construction d une application' };
+  return { gros: false, raison: '' };
+}
+
+// Etapes d'un cahier des charges : puces/numeros d'abord, sinon phrases porteuses
+// d'une exigence. 12 etapes au plus (le plan reste lisible et verifiable).
+function extraireEtapes(prompt) {
+  const raw = String(prompt || '');
+  const puces = raw.split(/\r?\n/).filter((l) => /^\s*([-*\u2022]|\d+[.)])\s+\S/.test(l))
+    .map((l) => l.replace(/^\s*([-*\u2022]|\d+[.)])\s+/, '').trim()).filter((x) => x.length > 3);
+  // Numerotation en ligne ("1. Cree a ; 2. Cree b") : decouper sur "; " et sur
+  // " N. " (sinon le point du numero coupe la phrase en fragments faux).
+  const inline = raw.split(/\s*;\s+|\s+(?=\d+[.)]\s+\S)/)
+    .map((l) => l.replace(/^\s*\d+[.)]\s+/, '').trim()).filter((x) => x.length > 3);
+  let etapes = puces.length >= 2 ? puces : (inline.length >= 2 ? inline : raw.split(/(?<=[.!?])\s+|\r?\n+/)
+    .map((x) => x.trim()).filter((x) => x.length > 25 && VERBE_EXIGENCE.test(x)));
+  // Pas de coupe silencieuse : un plan de N etapes doit s executer en N etapes.
+  // Au-dela de 60 etapes, le plan est refuse (signale), jamais tronque.
+  if (etapes.length > 60) return [];
+  return etapes.map((x) => x.slice(0, 200));
+}
+
+// Plan propose, en attente de la validation de l'utilisateur ('valide').
+function parkPlanAttente(store, sessionId, prompt, etapes) {
+  store.update(sessionId, (s) => {
+    if (!s.meta) s.meta = {};
+    s.meta.planAttente = { prompt: String(prompt || '').slice(0, 8000), etapes: etapes.slice(), at: new Date().toISOString() };
+  });
+}
+function getPlanAttente(store, sessionId) {
+  try { const cur = store.get(sessionId); const p = cur && cur.meta && cur.meta.planAttente; return p && Array.isArray(p.etapes) ? p : null; } catch (_) { return null; }
+}
+function clearPlanAttente(store, sessionId) {
+  store.update(sessionId, (s) => { if (s.meta) delete s.meta.planAttente; });
+}
+// \"valide\" (seul mot) lance le plan memorise ; toute autre consigne l'annule
+// silencieusement et reprend le cours normal.
+function validerPlan(store, sessionId, message) {
+  const p = getPlanAttente(store, sessionId);
+  if (!p) return null;
+  clearPlanAttente(store, sessionId);
+  if (/^\s*(valide|valider|valide[zr]?|go|lance|oui)\s*[.!]?\s*$/i.test(String(message || ''))) return { prompt: p.prompt, etapes: p.etapes };
+  return null;
+}
+
 module.exports = {
   intEnv,
+  grosPrompt,
+  extraireEtapes,
+  parkPlanAttente,
+  getPlanAttente,
+  validerPlan,
+  parkStale,
+  resumeParked,
   fold,
   stableStringify,
   callSig,

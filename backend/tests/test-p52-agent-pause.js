@@ -221,7 +221,7 @@ t('P4 plan moteur : incident A, 4/4 verifiees, TERMINE', async () => {
   assert(!fs.existsSync(path.join(w.proj, 'tmp-agent/a.txt')), 'a.txt supprime');
   assert((r.journal.match(/etape verifiee/g) || []).length === 4, '4 verifications journalisees');
 }),
-t('P5 choix : tache inachevee -> PARTIEL await_choice (0 appel modele), REPRENDRE execute', async () => {
+t('P5 R4-1 : tache inachevee mise de cote, la nouvelle demande part tout de suite (aucun blocage)', async () => {
   const w = createWorld(fixtureProject());
   w.allow('append|file|k.txt', 'write|file|n.txt');
   const r1 = await w.turn('1. Ajoute K2 a la fin de k.txt ; 2. Cree n.txt avec N', [
@@ -230,18 +230,15 @@ t('P5 choix : tache inachevee -> PARTIEL await_choice (0 appel modele), REPRENDR
   ]);
   assert(r1.out.runStatus === 'TERMINE', 'tour 1 TERMINE');
   assert(w.todos().filter((x) => x.status === 'done').length === 1, '1/2 verifiee');
-  const r2 = await w.turn('Cree le fichier n.txt avec N', []);
-  assert(r2.out.runStatus === 'PARTIEL', 'tour 2 PARTIEL');
-  assert(r2.chats.length === 0, 'aucun appel modele pour le choix');
-  assert(r2.events.some((e) => e.type === 'turn.done' && e.stopReason === 'await_choice'), 'stopReason await_choice');
-  assert(r2.last.content.indexOf('REPRENDRE') !== -1 && r2.last.content.indexOf('ABANDONNER') !== -1, 'choix propose');
-  const r3 = await w.turn('REPRENDRE', [
+  const r2 = await w.turn('Cree le fichier n.txt avec N', [
     call('write', { file: 'n.txt', content: 'N\n' }),
     call('done', { summary: 'ok' }),
   ]);
-  assert(r3.out.runStatus === 'TERMINE', 'tour 3 TERMINE');
-  assert(fs.readFileSync(path.join(w.proj, 'n.txt'), 'utf8') === 'N\n', 'demande stockee executee');
-  assert(w.todos().every((x) => x.status === 'done'), 'plus rien d ouvert');
+  assert(!r2.events.some((e) => e.type === 'turn.done' && e.stopReason === 'await_choice'), 'aucun await_choice');
+  assert(r2.chats.length > 0, 'le modele est appele tout de suite');
+  assert(r2.out.runStatus === 'TERMINE', 'tour 2 TERMINE');
+  assert(fs.readFileSync(path.join(w.proj, 'n.txt'), 'utf8') === 'N\n', 'la nouvelle demande est executee');
+  assert(w.todos().some((x) => x.status === 'abandoned'), 'l ancienne tache est mise de cote (abandonnee), pas bloquante');
 }),
 t('P6 ABANDONNER (seul) : anciennes abandonnees + demande stockee executee', async () => {
   const w = createWorld(fixtureProject());
@@ -278,9 +275,9 @@ t('P7 nouvelle ACTION pendant le choix : abandon implicite + nouvelle demande (s
   assert(!fs.existsSync(path.join(w.proj, 'n.txt')), 'stockee remplacee, non executee');
   assert(w.todos().filter((x) => x.status === 'abandoned').length >= 1, 'ancienne abandonnee implicitement');
 }),
-t('P8 QUESTION jamais bloquee : repond librement, choix reporte a la prochaine ACTION', async () => {
+t('P8 QUESTION jamais bloquee : repond librement, la prochaine ACTION n est pas bloquee (R4-1)', async () => {
   const w = createWorld(fixtureProject());
-  w.allow('append|file|k.txt');
+  w.allow('append|file|k.txt', 'write|file|n.txt');
   await w.turn('1. Ajoute K2 a la fin de k.txt ; 2. Cree n.txt avec N', [
     call('append', { file: 'k.txt', content: 'K2' }),
     call('done', { summary: 'vite fait' }),
@@ -289,10 +286,13 @@ t('P8 QUESTION jamais bloquee : repond librement, choix reporte a la prochaine A
   assert(r2.out.runStatus === 'TERMINE', 'question repondue');
   assert(r2.last.content.indexOf('K2') !== -1, 'texte de la reponse');
   assert(w.todos().some((x) => x.status !== 'done' && x.status !== 'abandoned'), 'anciennes preservees (pas de destruction surprise)');
-  // La prochaine ACTION propose le choix (report, pas blocage).
-  const r3 = await w.turn('Cree le fichier n.txt avec N', []);
-  assert(r3.out.runStatus === 'PARTIEL', 'choix reporte');
-  assert(r3.events.some((e) => e.type === 'turn.done' && e.stopReason === 'await_choice'), 'await_choice');
+  // R4-1 : la prochaine ACTION part tout de suite (plus de choix bloquant).
+  const r3 = await w.turn('Cree le fichier n.txt avec N', [
+    call('write', { file: 'n.txt', content: 'N\n' }),
+    call('done', { summary: 'ok' }),
+  ]);
+  assert(r3.out.runStatus === 'TERMINE', 'ACTION executee sans attendre');
+  assert(!r3.events.some((e) => e.type === 'turn.done' && e.stopReason === 'await_choice'), 'pas de await_choice');
 }),
 t('P9 abandon automatique apres delai : pas de choix, execution directe', async () => {
   const w = createWorld(fixtureProject());

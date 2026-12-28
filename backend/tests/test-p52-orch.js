@@ -181,6 +181,13 @@ function stepsResponses(n, prefix) {
   }
   return out;
 }
+// R4-5 : un cahier de 30 etapes est un gros prompt : il est d abord PROPOSE
+// (0 appel modele, aucun fichier), puis lance par le message \"valide\".
+async function proposerPuisValider(w, prompt, responses, opts) {
+  const p = await w.turn(prompt, [], opts);
+  if (p.out.runStatus !== 'EN_ATTENTE') return p;
+  return w.turn('valide', responses, opts);
+}
 function stepsRules(n, prefix) {
   const out = [];
   for (let i = 1; i <= n; i++) out.push('write|file|' + prefix + String(i).padStart(2, '0') + '.txt');
@@ -286,7 +293,7 @@ t('O6 reprise sans plan : tour normal, pas d orchestre', async () => {
 t('O7 30 etapes en contexte modeste (6000) : TERMINE 30/30 sans saturation', async () => {
   const w = createWorld(fixtureProject());
   w.allow(...stepsRules(30, 'f'));
-  const r = await w.turn(stepsPrompt(30, 'f'), stepsResponses(30, 'f'), { env: { SUDO_AGENT_CTX_TOKENS: '6000' } });
+  const r = await proposerPuisValider(w, stepsPrompt(30, 'f'), stepsResponses(30, 'f'), { env: { SUDO_AGENT_CTX_TOKENS: '6000' } });
   assert(r.out.runStatus === 'TERMINE', 'TERMINE, recu ' + r.out.runStatus);
   assert(r.last.content.indexOf('30 fait(s), 0 echoue(s), 0 non tente(s)') !== -1, 'totaux 30/30');
   for (let i = 1; i <= 30; i++) {
@@ -300,7 +307,9 @@ t('O8 arret serveur simule a l etape 12 : reprise termine 30/30', async () => {
   const proj = fixtureProject();
   const w = createWorld(proj);
   w.allow(...stepsRules(30, 'f'));
-  const r1 = await w.turn(stepsPrompt(30, 'f'), stepsResponses(30, 'f'), { corr: 'o8plan', abortOnOrchStep: 12 });
+  const prop = await w.turn(stepsPrompt(30, 'f'), [], { corr: 'o8plan' });
+  assert(prop.out.runStatus === 'EN_ATTENTE', 'plan propose (EN_ATTENTE), recu ' + prop.out.runStatus);
+  const r1 = await w.turn('valide', stepsResponses(30, 'f'), { corr: 'o8plan', abortOnOrchStep: 12 });
   assert(r1.out.runStatus === 'PARTIEL', 'PARTIEL, recu ' + r1.out.runStatus);
   // Abort timing races the (fast) step 12: the first non-done step K is 12
   // (abort landed mid-step) or 13 (step 12 just finished). Either way the

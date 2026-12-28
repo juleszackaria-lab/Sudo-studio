@@ -107,22 +107,17 @@ async function world() {
     const done = events.filter((e) => e.type === 'turn.done').pop() || {};
     const texte = String((events.filter((e) => e.type === 'message.done').pop() || {}).text || '');
 
-    check('L3 le choix est bien demande (taches inachevees)', done.stopReason === 'await_choice',
+    // R4-1 : une demande nouvelle ne se bloque plus sur un choix ancien.
+    check('L3 R4-1 : le choix ne bloque plus (taches inachevees mises de cote)', done.stopReason !== 'await_choice',
       JSON.stringify(done).slice(0, 160));
     check('L3-a le journal montre le tour : ligne "turn start"', journal.indexOf('turn start') !== -1,
       'aucune ligne turn start');
-    check('L3-a le journal dit pourquoi (choix en attente)', /choixEnAttente=2/.test(journal),
+    check('L3-a le journal dit pourquoi (taches mises de cote, non bloquant)', /mises de cote|non bloquant/.test(journal),
       journal.split('\n').filter((l) => l.indexOf('turn start') !== -1).join(' ').slice(0, 160));
-    check('L3-b l evenement porte la phrase francaise du statut',
-      done.statusText === 'Partiel : la demande n\'est pas terminee', String(done.statusText));
-    check('L3-b l evenement porte la phrase francaise de la raison',
-      done.reasonText === 'Une question attend votre reponse', String(done.reasonText));
     check('L3-b le texte affiche ne contient aucun code interne',
       !/await_choice|not_found|not_file/.test(texte), texte.slice(0, 160));
-    check('L3-b le texte affiche demande explicitement REPRENDRE / ABANDONNER',
-      /REPRENDRE/.test(texte) && /ABANDONNER/.test(texte), texte.slice(0, 200));
-    check('L3 le message n est pas execute tout de suite (comportement P52)',
-      !fs.existsSync(path.join(w.proj, 'n.txt')));
+    check('L3 R4-1 : le modele est appele tout de suite (aucun appel retenu pour le choix)',
+      stub.chats.length > 0, 'appels=' + stub.chats.length);
     check('L3 la duree est celle d un tour sans modele (< 5 s)', duree < 5000, duree + ' ms');
 
     // REPRENDRE : le message stocke s execute.

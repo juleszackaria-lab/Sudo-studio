@@ -255,6 +255,32 @@ function isText(buf) {
   return true;
 }
 
+// R4-2b : une cible qui est un DOSSIER ne repond jamais \"introuvable\" : elle
+// dit \"c'est un dossier\" et donne son contenu utile (entrees, bornees).
+function reponseDossier(tool, r) {
+  let entries = [];
+  try { entries = fs.readdirSync(r.abs, { withFileTypes: true }).slice(0, 200).map((e) => (e.isDirectory() ? e.name + '/' : e.name)); } catch (_) {}
+  const rel = r.rel || '.';
+  return { entries, rel, texte: tool + ' : c\'est un dossier : ' + rel + ' (' + entries.length + ' entree(s)) : ' + (entries.join(', ') || '(vide)') };
+}
+function estDossier(abs) {
+  try { return fs.statSync(abs).isDirectory(); } catch (_) { return false; }
+}
+
+// R4-2c : dossiers techniques : jamais une cible de l'agent, sauf si
+// l'utilisateur les NOMME dans le message courant.
+const DOSSIERS_EXCLUS = ['node_modules', '.git', 'build', 'dist', '.dart_tool', '.gradle', 'target', '__pycache__', '.venv', '.next'];
+function dossierExclu(rel, messageCourant) {
+  const segs = String(rel || '').replace(/\\/g, '/').split('/').map((x) => x.toLowerCase()).filter(Boolean);
+  const msg = String(messageCourant || '').toLowerCase();
+  for (const d of DOSSIERS_EXCLUS) {
+    if (segs.indexOf(d) !== -1 && msg.indexOf(d) === -1) {
+      return { dossier: d, raison: 'le dossier \'' + d + '\' est technique : l agent ne le lit ni ne le modifie sans que vous le nommiez dans votre demande.' };
+    }
+  }
+  return null;
+}
+
 // P39-b: not_found is never bare: close files + parent listing (bounded).
 function richNotFound(tool, ctx, r, fallbackRel) {
   const hint = pmap.notFoundHint(ctx.root, r.abs);
@@ -295,6 +321,10 @@ async function hRead(ctx, args, resolved) {
   const r = resolved;
   if (!r.ok) return { ok: false, code: r.code, error: refusOutil('read', r.reason) };
   let buf = null;
+  if (estDossier(r.abs)) {
+    const d = reponseDossier('read', r);
+    return { ok: true, data: { rel: d.rel, dir: true, entries: d.entries }, summary: d.texte };
+  }
   try { buf = fs.readFileSync(r.abs); }
   catch (_) { return richNotFound('read', ctx, r, '.'); }
   if (buf.length > MAX_READ_BYTES) return { ok: false, code: 'too_big', error: 'read: fichier trop volumineux (' + buf.length + ' octets).' };
@@ -589,6 +619,10 @@ async function hEdit(ctx, args, resolved) {
   const r = resolved;
   if (!r.ok) return { ok: false, code: r.code, error: refusOutil('edit', r.reason) };
   let text = null;
+  if (estDossier(r.abs)) {
+    const d = reponseDossier('edit', r);
+    return { ok: false, code: 'is_dir', error: d.texte + '. Indiquez un fichier, pas un dossier.' };
+  }
   try { text = fs.readFileSync(r.abs, 'utf8'); } catch (_) { return richNotFound('edit', ctx, r, '.'); }
 
   const write = (next, note) => {
@@ -1861,7 +1895,39 @@ async function depRun(ctx, action, args) {
     data: r, modified: [r.manifeste], created: [] };
 }
 
+// R4-2a : compteur d'echecs par tour et par cible. Au 2e echec sur la meme
+// cible, les appels suivants sur cette cible sont refuses sans execution.
+const ECHECS_TOUR = new Map();
+// Seuls les outils qui visent une CIBLE (fichier, dossier, commande) comptent :
+// \"done\" ou un outil sans cible ne sont jamais bloques par ce compteur.
+function cleEchec(ctx, toolName, args) {
+  const cible = String((args && (args.file || args.dir || args.path || args.cwd)) || '').slice(0, 200);
+  if (!cible || !ctx || !ctx.corr) return null;
+  // \"Le meme appel\" : outil + cible + arguments identiques. Une AUTRE tentative
+  // sur la meme cible (autre texte a remplacer) reste permise.
+  const sortie = {};
+  for (const k of Object.keys(args || {}).sort()) sortie[k] = String(args[k]).slice(0, 2000);
+  return String(ctx.corr) + '|' + toolName + '|' + JSON.stringify(sortie);
+}
 async function executeTool(ctx, toolName, args, opts) {
+  const cle = cleEchec(ctx, toolName, args);
+  const nEchecs = cle ? (ECHECS_TOUR.get(cle) || 0) : 0;
+  if (cle && nEchecs >= 2) {
+    const cible = String((args && (args.file || args.dir || args.path || args.cwd)) || toolName);
+    const reason = 'arret : ' + toolName + ' sur \'' + cible + '\' a echoue 2 fois de suite. Je n insiste pas sur cette cible pour ce travail : ' +
+      'lisez le fichier, ou indiquez la cible exacte.';
+    recordCall(ctx, toolName, args, false, 'repeated_fail', 0, reason);
+    return { status: 'error', reason, code: 'repeated_fail' };
+  }
+  const out = await executeToolInner(ctx, toolName, args, opts);
+  if (cle && out && out.status === 'error' && out.code !== 'repeated_fail') {
+    ECHECS_TOUR.set(cle, nEchecs + 1);
+    if (ECHECS_TOUR.size > 500) { const premier = ECHECS_TOUR.keys().next().value; ECHECS_TOUR.delete(premier); }
+  }
+  return out;
+}
+
+async function executeToolInner(ctx, toolName, args, opts) {
   opts = opts || {};
   args = args && typeof args === 'object' ? args : {};
   const t0 = Date.now();
@@ -1958,6 +2024,17 @@ async function executeTool(ctx, toolName, args, opts) {
 
   }
 
+
+  // R4-2c : dossier technique non nomme par l'utilisateur -> refus clair.
+  // (Politique de TOUR : seulement quand un message courant existe.)
+  if (def.pathArg && resolved.ok && resolved.rel && typeof ctx.userText === 'string') {
+    const exclu = dossierExclu(resolved.rel, ctx.userText);
+    if (exclu) {
+      const reason = refusOutil(toolName, exclu.raison);
+      recordCall(ctx, toolName, args, false, 'excluded_dir', Date.now() - t0, reason);
+      return { status: 'denied', reason, code: 'excluded_dir' };
+    }
+  }
 
   // 2. Create-only gate (P52): `write` creates, never overwrites (use
   // edit/append on existing files). Runs BEFORE permissions: even an

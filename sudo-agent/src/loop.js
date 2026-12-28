@@ -563,8 +563,12 @@ async function runTurn(opts) {
   // laisse le chemin rapide actif.
   const p70On = String(process.env.SUDO_P70_FASTPATH === '0' ? '0' : '1') === '1';
   if (!p70On) jr('info', 'p70 chemin rapide desactive (SUDO_P70_FASTPATH=0)');
+  // R4-4 : une demande longue, multi-propositions ou dont la cible est une
+  // phrase n'entre PAS dans le chemin rapide (jamais de mkdir d'une phrase).
+  const garde70 = require('./p70/garde').verifier(prompt);
+  if (p70On && !garde70.ok) jr('info', 'chemin rapide | non applicable | demande longue ou ambigue : ' + garde70.why);
   try {
-    if (!p70On) throw { p70off: true };
+    if (!p70On || !garde70.ok) throw { p70off: true };
     const p70fast = require('./p70/fast');
     const p70timing = require('./p70/timing');
     let root70 = null;
@@ -592,7 +596,7 @@ async function runTurn(opts) {
       // un projet ouvert. La racine etait pourtant connue deux lignes plus haut.
       const ctxOutils70 = Object.assign({}, opts.toolsCtx || {}, {
         root: root70, sessionId: sessionId, session: session, store: store,
-        log: log, corr: corr, home: homeOf(opts.toolsCtx),
+        log: log, corr: corr, home: homeOf(opts.toolsCtx), userText: prompt,
       });
       if (!fr || !fr.handled) {
         try {
@@ -1891,6 +1895,12 @@ async function toolsTurn(base, session, toolsCtx) {
   // unrelated message implicitly abandons stale todos (journaled) and
   // runs as a new demand.
   const abandonMs = plan.intEnv('SUDO_AGENT_ABANDON_MS', 1800000);
+  const parked = plan.resumeParked(store, sessionId, turnId, base.prompt);
+  if (parked) {
+    journal('info', 'reprise des taches mises de cote', { note: parked.note });
+    store.append(sessionId, { role: 'user', content: parked.note + '\nDemande : ' + parked.effective });
+    base.prompt = parked.effective;
+  }
   const pendResolve = plan.resolvePendingChoice(store, sessionId, turnId, base.prompt, abandonMs);
   if (pendResolve) {
     journal('info', 'choix precedent resolu', { action: pendResolve.action });
@@ -1905,7 +1915,45 @@ async function toolsTurn(base, session, toolsCtx) {
   // devops, doctor, logs, extensions), the at-most-6 platform tools this turn
   // may use, and the READ tool whose result is pre-loaded into the context.
   // The model never has to choose among thirty tools for a platform question.
-  const route = routerMod.route(base.prompt);
+  // R4-5 : un cahier des charges (gros prompt) n'est jamais route vers un
+  // domaine de plateforme (\"teste\", \"verifie\" y sont des exigences).
+  // Un message \"valide\" lance le plan propose au tour precedent.
+  const planValide = (toolsCtx && (toolsCtx.noOrchPlan || toolsCtx.noResume)) ? null : plan.validerPlan(store, sessionId, base.prompt);
+  if (planValide) {
+    journal('info', 'plan valide par l utilisateur', { etapes: planValide.etapes.length });
+    base.prompt = planValide.prompt;
+  }
+  // Un sous-agent d'orchestration (noOrchPlan/noResume) execute UNE etape : il
+  // ne propose jamais de plan et ne reroute jamais son consigne.
+  const enfantInterne = !!(toolsCtx && (toolsCtx.noOrchPlan || toolsCtx.noResume));
+  const grosP = enfantInterne ? { gros: false, raison: '' } : plan.grosPrompt(base.prompt);
+  let route = routerMod.route(base.prompt);
+  if (grosP.gros) {
+    route = Object.assign({}, route, { domain: null, tools: [], prefetch: null, subtasks: null, fileOp: null,
+      reason: 'cahier des charges (' + grosP.raison + ') : aucun domaine de plateforme' });
+    journal('info', 'cahier des charges detecte', { raison: grosP.raison });
+  }
+  if (grosP.gros && !planValide && !base.forceTools) {
+    // Proposition de plan : AUCUN fichier n'est touche avant la validation.
+    const etapes = plan.extraireEtapes(base.prompt);
+    const lignes = etapes.map((x, i) => (i + 1) + '. ' + x.slice(0, 160));
+    const texte = 'Plan propose (' + etapes.length + ' etape(s)) :\n' + lignes.join('\n') +
+      '\nRepondez "valide" pour lancer ce plan (fichiers crees dans l ordre, chaque fichier verifie), ou envoyez une autre demande pour annuler.';
+    if (etapes.length >= 1) {
+      plan.parkPlanAttente(store, sessionId, base.prompt, etapes);
+      const runEntryP = { aborted: false, destroy: null, killFns: [], corr, startedAt: Date.now() };
+      runs.set(sessionId, runEntryP);
+      try { onEvent({ type: 'turn.start', turnId: corr, model }); } catch (_) {}
+      journal('info', 'turn start', { session: sessionId, model: model, tools: false, mode: modes.getMode(session), plan: etapes.length });
+      store.append(sessionId, { role: 'assistant', content: texte });
+      try { onEvent({ type: 'message.done', text: texte, aborted: false }); } catch (_) {}
+      const messageCount = (store.get(sessionId) || { messages: [] }).messages.length;
+      try { onEvent({ type: 'turn.done', turnId: corr, messageCount, model, aborted: false, status: 'EN_ATTENTE', reason: 'await_plan', statusText: 'En attente', reasonText: 'Plan a valider', filesModified: [], stopReason: 'await_plan', declaredDone: true, toolCalls: 0, unresolvedErrors: [] }); } catch (_) {}
+      journal('info', 'plan propose', { etapes: etapes.length });
+      if (runs.get(sessionId) === runEntryP) runs.delete(sessionId);
+      return { status: 'done', model, messageCount, runStatus: 'EN_ATTENTE' };
+    }
+  }
   const routeFix = routerMod.wantsFix(base.prompt) && route.domain === 'security';
   journal('info', 'route intention', { domain: route.domain || 'aucun', tools: route.tools.join(','), fix: routeFix });
   // P43-2: QUESTIONS take the single-call path (no free tool exploration).
@@ -1928,32 +1976,11 @@ async function toolsTurn(base, session, toolsCtx) {
       const split = plan.splitStaleByAge(store, sessionId, stale, abandonMs);
       if (split.auto.length) journal('info', 'todos auto-abandonnes', { count: split.auto.length });
       if (split.fresh.length) {
-        // P72-D : la question Reprendre/Abandonner est CONSERVEE (P52 P5/P8 :
-        // une tache inachevee doit etre proposee, pas detruite en silence). Ce
-        // que P72 exige, c'est que le texte affiche soit francais : le code
-        // "await_choice" reste dans le journal et dans le JSON, jamais a
-        // l ecran (D19 : msgFr + panneau).
-        plan.setPendingChoice(store, sessionId, split.fresh.map((t) => t.id), base.prompt);
-        const choiceEntry = { aborted: false, destroy: null, killFns: [], corr, startedAt: Date.now() };
-        runs.set(sessionId, choiceEntry);
-        try { onEvent({ type: 'turn.start', turnId, model }); } catch (_) {}
-        // P72-D / L3 : cette branche rendait la main SANS laisser la trace
-        // d'un tour ("pas de turn start" dans l'installe). Le journal doit
-        // montrer le tour, la raison et ce qui est attendu.
-        journal('info', 'turn start', { session: sessionId, model: model, tools: true,
-          mode: modes.getMode(session), choixEnAttente: split.fresh.length });
-        const choiceText = plan.choiceMessage(split.fresh, base.prompt);
-        store.append(sessionId, { role: 'assistant', content: choiceText });
-        try { onEvent({ type: 'message.done', text: choiceText, aborted: false }); } catch (_) {}
-        const messageCount = (store.get(sessionId) || { messages: [] }).messages.length;
-        // P72-D19 : l evenement porte la phrase francaise AVEC le code.
-        // P72-D19 : les phrases viennent de la SEULE table (msgFr), pas d'une
-        // copie en dur qui divergeait (apostrophe, accents).
-        const frMsg = require('./msgFr');
-        try { onEvent({ type: 'turn.done', turnId, messageCount, model, aborted: false, status: 'PARTIEL', reason: 'await_choice', statusText: frMsg.fr('PARTIEL'), reasonText: frMsg.fr('await_choice'), filesModified: [], stopReason: 'await_choice', declaredDone: true, toolCalls: 0, unresolvedErrors: [] }); } catch (_) {}
-        journal('info', 'choix demande', { stale: split.fresh.length });
-        if (runs.get(sessionId) === choiceEntry) runs.delete(sessionId);
-        return { status: 'done', model, messageCount, runStatus: 'PARTIEL' };
+        // R4-1 : une demande nouvelle ne se BLOQUE plus sur une choix ancien.
+        // Les taches inachevees sont mises de cote en silence (journalisees,
+        // reprenables par le mot \"reprendre\") et la demande part tout de suite.
+        plan.parkStale(store, sessionId, split.fresh, base.prompt);
+        journal('info', 'taches mises de cote (non bloquant)', { stale: split.fresh.length });
       }
     }
   }
@@ -2243,6 +2270,7 @@ async function toolsTurn(base, session, toolsCtx) {
 
   const tctx = {
     root, sessionId, session, store, log, corr, run, home, mode,
+    userText: base.prompt, // R4-2c : le message courant (dossiers techniques nommes)
     ctxTokens, platformTools: route.tools, // P59: budget + routed surface
     backendUrl: process.env.SUDO_BACKEND_URL, backendToken: process.env.SUDO_BACKEND_TOKEN,
     sessionRules: sessionRulesMap.get(sessionId),
@@ -2808,7 +2836,9 @@ async function toolsTurn(base, session, toolsCtx) {
   // P65-E: un sous-agent VERIFICATEUR est en LECTURE SEULE par role : exiger
   // de lui une modification de fichier n'a aucun sens (c'etait une boucle de
   // relances inutiles). Le regime strict reste celui du mode agent normal.
-  const strictAction = intent.kind === 'ACTION' && !base.readonly;
+  // R4-5 : un plan valide (ou un cahier des charges) est une ACTION : un outil
+  // est exige, une simple declaration en texte libre ne termine pas le tour.
+  const strictAction = (intent.kind === 'ACTION' || !!planValide || grosP.gros) && !base.readonly;
   const runOnly = strictAction && !intent.expectsChange;
   // P65-B: les reglages (temperature, plafonds de jetons) viennent du profil
   // de capacite du modele, pas d'une constante du moteur. Repli sur les
@@ -3072,9 +3102,10 @@ async function toolsTurn(base, session, toolsCtx) {
   // re-plan (the prev summary looks like a task list) nor re-orchestrate
   // (anti-recursion). Verification happens at the orch level.
   const noOrchPlan = !!(toolsCtx && toolsCtx.noOrchPlan);
-  const seedTexts = noOrchPlan ? [] : plan.parseSteps(base.prompt, intent.taskItems || []);
-  const wantPlan = !noOrchPlan && mode === 'build' && (strictAction || (intent.kind === 'AMBIGUOUS' && (intent.hasTaskList || seedTexts.length >= 2)));
+  const seedTexts = planValide ? planValide.etapes : (noOrchPlan ? [] : plan.parseSteps(base.prompt, intent.taskItems || []));
+  const wantPlan = !!planValide || (!noOrchPlan && mode === 'build' && (strictAction || (intent.kind === 'AMBIGUOUS' && (intent.hasTaskList || seedTexts.length >= 2))));
   // P56: a project run (job) never doubles as a P52 orchestration.
+  // R4-5 : un plan valide long (>= longSteps) est orchestre comme les autres.
   const orchTexts = (!jobState && wantPlan && seedTexts.length >= orch.longSteps()) ? seedTexts : [];
   // P52-7: explicit resume words revive the most recent unfinished
   // orchestrated plan (crash/stop/close recovery). Anything else starts
@@ -4323,7 +4354,7 @@ async function toolsTurn(base, session, toolsCtx) {
       finalText = (finalText.trim() ? finalText.trim() + '\n\n' : '') +
         'Action externe verifiee par MCP (' + run.calls.filter((c) => c.ok && c.code === 'ok' && c.tool === 'mcp_call').length + ' appel(s) abouti(s)) : aucun fichier du projet modifie.';
       store.append(sessionId, { role: 'assistant', content: finalText });
-    } else if (declared && runOnly && okCalls > 0) {
+    } else if (declared && runOnly && okCalls > 0 && !strongVerdict) {
       verdict = { status: 'TERMINE', reason: '', unresolved: [] };
       finalText = (finalText.trim() || 'Execution verifiee.') + '\n\nAucun fichier modifie (execution seule, verifiee : ' + okCalls + ' appels aboutis).';
       store.append(sessionId, { role: 'assistant', content: finalText });

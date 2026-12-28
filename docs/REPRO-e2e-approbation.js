@@ -7,7 +7,7 @@ const { spawn } = require('child_process');
 const crypto = require('crypto');
 const fs = require('fs'); const http = require('http'); const os = require('os'); const path = require('path');
 
-const ROOT = '/home/user/push-main';
+const ROOT = path.resolve(__dirname, '..');
 const OUT = fs.mkdtempSync(path.join(os.tmpdir(), 'e2e-'));
 const TOKEN = crypto.randomBytes(32).toString('hex');
 
