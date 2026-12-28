@@ -192,6 +192,20 @@ class AgentEngine extends EventEmitter {
         if (!sid && cached && this._sessionRoots[cached] === (this._projectRoot || null)) {
             sid = cached;
         }
+        // R4-3 : rotation apres longue inactivite. Une session trop ancienne
+        // n'est plus reprise : la nouvelle demande part dans une conversation
+        // neuve (l'ancienne reste dans la liste). Seuil : 6 h, reglable.
+        if (sid) {
+            try {
+                const cur = await this._server.request('/sessions/' + encodeURIComponent(sid), { method: 'GET', timeoutMs: 8000 });
+                const upd = cur && cur.body && cur.body.updatedAt ? Date.parse(cur.body.updatedAt) : 0;
+                const seuil = Number(process.env.SUDO_AGENT_IDLE_ROTATE_MS) || 6 * 60 * 60 * 1000;
+                if (cur && cur.status === 200 && upd && (Date.now() - upd) > seuil) {
+                    sid = null;
+                    this._sessionIds[mode] = null;
+                }
+            } catch (_) { /* pas de rotation si la verification echoue */ }
+        }
         try {
             if (!sid) {
                 const r = await this._server.request('/sessions', {
@@ -338,6 +352,9 @@ class AgentEngine extends EventEmitter {
                 from: o.from || '', to: o.to || '', sessionId: sid };
             this._raw('change', d);
             this._leg('change', d);
+        } else if (type === 'workdir') {
+            // R4-6 : dossier de travail du tour (sous-dossier de la racine).
+            this._raw('workdir', { workDir: o.workDir || '', sessionId: sid });
         } else if (type === 'message.start') {
             // un nouveau message : le compteur repart de zero.
             this._sseText = '';

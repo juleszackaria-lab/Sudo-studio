@@ -25,6 +25,7 @@ const stub = http.createServer((req, res) => {
     req.on('end', () => {
       nAppels++;
       let body = {}; try { body = JSON.parse(b); } catch (_) {}
+      dernierCorps = body;
       const msgs = body.messages || [];
       const dernier = [...msgs].reverse().find((m) => m.role === 'user');
       const r = reponse(dernier ? String(dernier.content || '') : '', nAppels) || { content: 'ok.' };
@@ -166,10 +167,23 @@ async function scenarioP3() {
     'Utilise le langage Dart avec le framework Flutter pour rester simple. ' +
     'Prevois un README qui explique comment lancer l application. ' +
     'Garde un style de code lisible avec des noms de variables en francais. ' +
-    'Fais attention aux erreurs de saisie des utilisateurs et refuse les prix negatifs.';
+    'Fais attention aux erreurs de saisie des utilisateurs et refuse les prix negatifs. ' +
+    'Chaque article doit avoir un identifiant unique genere automatiquement a la creation. ' +
+    'Le stock faible correspond a une quantite inferieure ou egale a un seuil que l utilisateur peut regler. ' +
+    'La liste doit pouvoir etre filtree par nom pour retrouver rapidement un article dans la boutique. ' +
+    'Les donnees doivent etre relues au demarrage de l application puis reecrites a chaque modification. ' +
+    'Si le fichier JSON est absent ou corrompu, l application doit repartir d une liste vide sans planter. ' +
+    'Le code doit etre separe en modules simples : un module pour le stockage, un pour la logique metier et un pour l affichage. ' +
+    'Chaque module doit rester court et contenir des commentaires en francais expliquant son role. ' +
+    'Les tests doivent couvrir l ajout, la modification, la suppression, le filtrage et le refus des prix negatifs. ' +
+    'Ne cree aucune dependance externe inutile et privilegie la bibliotheque standard du langage. ' +
+    'Le README doit indiquer les commandes exactes pour installer, lancer et tester le projet sur un poste vierge. ' +
+    'Termine par un resume honnete : ce qui fonctionne, ce qui n a pas pu etre verifie et les limites connues du projet. ' +
+    'Pour chaque fichier cree, indique son role en une phrase et verifie qu il existe bien sur le disque avant de passer a la suite. ' +
+    'Chaque fonction doit etre documentee brievement dans le code.';
   const mots = cdc.split(/\s+/).length;
   console.log('gros prompt : ' + mots + ' mots');
-  reponse = () => ({ content: 'ok.' });
+  reponse = (prompt, n) => file.shift() || { content: 'ok.' };
   const avant = nAppels;
   const t1 = await tour(port, '/sessions/' + sid + '/messages', cdc);
   console.log('TOUR 1 (cahier des charges) -> status=' + t1.status + ' reason=' + JSON.stringify(t1.reason) +
@@ -179,7 +193,24 @@ async function scenarioP3() {
   console.log('message affiche :\n' + String(dernier && dernier.content).split('\n').slice(0, 16).map((l) => '   ' + l).join('\n'));
   // Tour 2 : validation -> le plan moteur est ensemence avec les etapes proposees.
   const avant2 = nAppels;
+  // Le modele simule ecrit reellement un fichier par etape, puis declare l'etape finie.
+  file = [];
+  for (let i = 1; i <= 10; i++) { file.push(aAppelOutil('write', { file: 'etape' + String(i).padStart(2, '0') + '.txt', content: 'E' + i + '\\n' })); file.push(aAppelOutil('done', { summary: 'etape ' + i + ' faite' })); }
+  // Approbateur de fond : chaque ecriture demandee est acceptee une fois (operateur simule).
+  let fini2 = false;
+  const fond2 = (async () => {
+    while (!fini2) {
+      const q = await api(port, 'GET', '/sessions/' + sid + '/approvals');
+      if (q.status === 200 && q.body && q.body.pending && q.body.pending.length) {
+        await api(port, 'POST', '/sessions/' + sid + '/approvals', { requestId: q.body.pending[0].id, decision: 'once' });
+      }
+      await sleep(20);
+    }
+  })();
   const t2 = await tour(port, '/sessions/' + sid + '/messages', 'valide');
+  fini2 = true; await fond2;
+  const crees = fs.readdirSync(proj).filter((f) => /^etape\d+\.txt$/.test(f));
+  console.log('fichiers etape crees : ' + crees.length + '/10 (' + crees.join(', ') + ')');
   console.log('TOUR 2 (valide) -> status=' + t2.status + ' | appels modele=' + (nAppels - avant2));
   const j = journal();
   console.log('journal (extrait) :');
@@ -282,9 +313,144 @@ async function scenarioP2() {
   process.exit(0);
 }
 
+// P5 (suppression) : un dossier et un fichier demandes par la consigne doivent
+// disparaitre du disque (et l'explorateur doit etre notifie). Approbation reelle.
+async function scenarioP5() {
+  stub.listen(0, '127.0.0.1');
+  await new Promise((r) => setTimeout(r, 50));
+  const proj = path.join(OUT, 'projet');
+  fs.mkdirSync(path.join(proj, 'old'), { recursive: true });
+  fs.writeFileSync(path.join(proj, 'old', 'a.txt'), 'x\n');
+  fs.writeFileSync(path.join(proj, 'b.txt'), 'y\n');
+  const { child, port } = await demarrer(proj);
+  reponse = (prompt, n) => file.shift() || { content: 'ok.' };
+  const LONG = 'Pour nettoyer le projet avant la prochaine version, supprime le dossier old qui ne sert plus, puis verifie que le reste du projet est coherent et dis-moi ce qui a change.';
+  const cas = [
+    ['5e modele, dossier via dir (demande longue)', LONG, [aAppelOutil('delete', { dir: 'old' }), { content: 'fait.' }], 'old', 'b.txt'],
+    ['5a dossier via file', 'supprime le dossier old', [aAppelOutil('read', { file: 'b.txt' }), aAppelOutil('delete', { file: 'old' }), { content: 'fait.' }], 'old', 'b.txt'],
+    ['5b fichier', 'supprime le fichier b.txt', [aAppelOutil('delete', { file: 'b.txt' }), { content: 'fait.' }], 'b.txt', null],
+    ['5c dossier via dir', 'supprime le dossier old', [aAppelOutil('delete', { dir: 'old' }), { content: 'fait.' }], 'old', 'b.txt'],
+    ['5d hors projet (refus)', 'supprime le fichier ../hors.txt', [aAppelOutil('delete', { file: '../hors.txt' }), { content: 'fait.' }], 'old', 'b.txt'],
+  ];
+  fs.writeFileSync(path.join(OUT, 'hors.txt'), 'hors projet\n');
+  for (const [titre, prompt, etapes, cibleDir, cibleFile] of cas) {
+    if (!fs.existsSync(path.join(proj, 'old'))) { fs.mkdirSync(path.join(proj, 'old')); fs.writeFileSync(path.join(proj, 'old', 'a.txt'), 'x\\n'); }
+    if (!fs.existsSync(path.join(proj, 'b.txt'))) fs.writeFileSync(path.join(proj, 'b.txt'), 'y\\n');
+    const sid = await (async () => { const r = await api(port, 'POST', '/sessions', { title: titre, projectRoot: proj }); return r.body.id || (r.body.session && r.body.session.id); })();
+    file = etapes.slice();
+    const approb = []; let fini = false;
+    const fond = (async () => {
+      while (!fini) {
+        const q = await api(port, 'GET', '/sessions/' + sid + '/approvals');
+        if (q.status === 200 && q.body && q.body.pending && q.body.pending.length) {
+          const req = q.body.pending[0];
+          const dec = await api(port, 'POST', '/sessions/' + sid + '/approvals', { requestId: req.id, decision: 'once' });
+          approb.push({ req, dec });
+        }
+        await sleep(20);
+      }
+    })();
+    const t = await tour(port, '/sessions/' + sid + '/messages', prompt);
+    fini = true; await fond;
+    const msgs = ((await api(port, 'GET', '/sessions/' + sid)).body.messages || []);
+    console.log('\n== ' + titre + ' -> status=' + t.status + ' reason=' + JSON.stringify(t.reason));
+    for (const m of msgs.filter((m) => m.role === 'tool')) console.log('   outil : ' + String(m.content).replace(/\s+/g, ' ').slice(0, 200));
+    for (const a of approb) console.log('   approbation : ' + JSON.stringify(a.req.summary) + ' -> ' + a.dec.body.status);
+    console.log('   disque : ' + cibleDir + (fs.existsSync(path.join(proj, cibleDir)) ? ' PRESENT' : ' supprime'));
+    if (titre.indexOf('5d') === 0) console.log('   disque : hors.txt (hors projet) ' + (fs.existsSync(path.join(OUT, 'hors.txt')) ? 'PRESENT (intact)' : 'SUPPRIME (anomalie)'));
+    if (cibleFile) console.log('   disque : ' + cibleFile + (fs.existsSync(path.join(proj, cibleFile)) ? ' PRESENT' : ' supprime'));
+    console.log('   evenements change : ' + JSON.stringify(t.evenements.filter((e) => /change/.test(e))));
+    if (fs.existsSync(path.join(proj, 'old'))) { /* re-cree pour le cas suivant */ }
+    if (!fs.existsSync(path.join(proj, 'old'))) { fs.mkdirSync(path.join(proj, 'old')); fs.writeFileSync(path.join(proj, 'old', 'a.txt'), 'x\n'); }
+    if (!fs.existsSync(path.join(proj, 'b.txt'))) fs.writeFileSync(path.join(proj, 'b.txt'), 'y\n');
+  }
+  try { child.kill('SIGKILL'); } catch (_) {}
+  try { stub.close(); } catch (_) {}
+  process.exit(0);
+}
+
+// P6 (contexte propre, R4-3) : une NOUVELLE demande d'action ne recoit pas
+// l'ancienne reponse ; une SUITE ("continue ...") la recoit.
+let dernierCorps = null;
+async function scenarioP6() {
+  stub.listen(0, '127.0.0.1');
+  await new Promise((r) => setTimeout(r, 50));
+  const proj = path.join(OUT, 'projet'); fs.mkdirSync(proj, { recursive: true });
+  fs.writeFileSync(path.join(proj, 'a.txt'), 'a\n');
+  const { child, port } = await demarrer(proj);
+  const r = await api(port, 'POST', '/sessions', { title: 'r4-p6', projectRoot: proj });
+  const sid = r.body.id || (r.body.session && r.body.session.id);
+  reponse = () => ({ content: 'MARQUEUR-ANCIEN : erreur precedente sur parse.js' });
+  await tour(port, '/sessions/' + sid + '/messages', 'MARQUEUR-ANCIEN : explique moi le projet');
+  reponse = () => ({ content: 'ok.' });
+  const avant = nAppels;
+  await tour(port, '/sessions/' + sid + '/messages', 'ajoute un module de calcul au projet');
+  const nouvelle = JSON.stringify(dernierCorps || {});
+  console.log('NOUVELLE DEMANDE : ancien marqueur envoye au modele ? ' + (nouvelle.indexOf('MARQUEUR-ANCIEN') !== -1 ? 'OUI (echec)' : 'NON (ok)') + ' | appels=' + (nAppels - avant));
+  await tour(port, '/sessions/' + sid + '/messages', 'continue la correction precedente');
+  const suite = JSON.stringify(dernierCorps || {});
+  console.log('SUITE (continue ...) : ancien marqueur envoye au modele ? ' + (suite.indexOf('MARQUEUR-ANCIEN') !== -1 ? 'OUI (ok)' : 'NON (echec)'));
+  try { child.kill('SIGKILL'); } catch (_) {}
+  try { stub.close(); } catch (_) {}
+  process.exit(0);
+}
+
+// P4 (dossier de travail, R4-6) : interieur -> chemins relatifs dans le sous-dossier ;
+// exterieur -> refus, rien ecrit ; dossier inexistant -> refus.
+async function scenarioP4() {
+  stub.listen(0, '127.0.0.1');
+  await new Promise((r) => setTimeout(r, 50));
+  const proj = path.join(OUT, 'projet');
+  fs.mkdirSync(path.join(proj, 'web'), { recursive: true });
+  fs.writeFileSync(path.join(proj, 'a.txt'), 'a\n');
+  const ext = path.join(OUT, 'ailleurs'); fs.mkdirSync(ext, { recursive: true });
+  const { child, port } = await demarrer(proj);
+  reponse = (prompt, n) => file.shift() || { content: 'ok.' };
+  const r0 = await api(port, 'POST', '/sessions', { title: 'r4-p4', projectRoot: proj });
+  const sid = r0.body.id || (r0.body.session && r0.body.session.id);
+  async function run(titre, prompt, etapes) {
+    file = etapes.slice();
+    const approb = []; let fini = false;
+    const fond = (async () => {
+      while (!fini) {
+        const q = await api(port, 'GET', '/sessions/' + sid + '/approvals');
+        if (q.status === 200 && q.body && q.body.pending && q.body.pending.length) {
+          const req = q.body.pending[0];
+          const dec = await api(port, 'POST', '/sessions/' + sid + '/approvals', { requestId: req.id, decision: 'once' });
+          approb.push({ req, dec });
+        }
+        await sleep(20);
+      }
+    })();
+    const t = await tour(port, '/sessions/' + sid + '/messages', prompt);
+    fini = true; await fond;
+    console.log('\n== ' + titre + ' -> status=' + t.status + ' reason=' + JSON.stringify(t.reason));
+    console.log('   evenement workdir : ' + JSON.stringify(t.brut && t.brut.workDir !== undefined ? t.brut.workDir : (t.evenements.indexOf('workdir') !== -1 ? 'present' : 'absent')));
+    const msgs = ((await api(port, 'GET', '/sessions/' + sid)).body.messages || []);
+    const dernier = msgs[msgs.length - 1] || {};
+    console.log('   dernier message : ' + String(dernier.content || '').replace(/\s+/g, ' ').slice(0, 200));
+    for (const a of approb) console.log('   approbation : ' + JSON.stringify(a.req.summary).slice(0, 120) + ' -> ' + a.dec.body.status);
+    for (const m of msgs.filter((m) => m.role === 'tool')) console.log('   outil : ' + String(m.content).replace(/\\s+/g, ' ').slice(0, 220));
+  }
+  await run('4a dossier de travail interieur (modele)', 'Travaille dans le dossier web pour creer le fichier note.txt avec une courte phrase, puis confirme que le fichier existe bien dans ce sous-dossier et rien ailleurs.', [
+    aAppelOutil('write', { file: 'note.txt', content: 'N\n' }), { content: 'fait.' }]);
+  console.log('   disque : web/note.txt ' + (fs.existsSync(path.join(proj, 'web', 'note.txt')) ? 'CREE (dans le sous-dossier)' : 'absent'));
+  console.log('   disque : racine/note.txt ' + (fs.existsSync(path.join(proj, 'note.txt')) ? 'PRESENT (anomalie)' : 'absent (ok)'));
+  await run('4b chemin hors racine', 'ecris le fichier ' + path.join(ext, 'x.txt') + ' avec X', [
+    aAppelOutil('write', { file: '../ailleurs/x.txt', content: 'X\n' }), { content: 'fait.' }]);
+  console.log('   disque : ' + path.join(ext, 'x.txt') + ' ' + (fs.existsSync(path.join(ext, 'x.txt')) ? 'CREE (anomalie)' : 'absent (ok)'));
+  await run('4c dossier de travail inexistant', 'dossier de travail inexistant pour ecrire a.md', []);
+  try { child.kill('SIGKILL'); } catch (_) {}
+  try { stub.close(); } catch (_) {}
+  process.exit(0);
+}
+
 (async () => {
   if (scenario === 'p1') return scenarioP1();
   if (scenario === 'p2') return scenarioP2();
   if (scenario === 'p3') return scenarioP3();
+  if (scenario === 'p5') return scenarioP5();
+  if (scenario === 'p6') return scenarioP6();
+  if (scenario === 'p4') return scenarioP4();
   console.log('scenario inconnu : ' + scenario); process.exit(2);
 })().catch((e) => { console.log('ERREUR ' + (e && e.stack || e)); process.exit(1); });

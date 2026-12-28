@@ -1183,7 +1183,7 @@ async function hRename(ctx, args, resolved) {
   if (readFiles.indexOf(r.rel) === -1) {
     return { ok: false, code: 'not_read', error: 'rename refuse : ' + r.rel + ' n\'a pas ete lu pendant la session. Lisez-le d\'abord.' };
   }
-  const rt = resolveInRoot(ctx.root, args.to);
+  const rt = resolveInRoot(ctx.root, require('./workdir').ancrer(ctx.workDir, args.to));
   if (!rt.ok) return { ok: false, code: rt.code, error: refusOutil('rename', rt.reason) };
   let targetExists = false;
   try { targetExists = fs.statSync(rt.abs).isFile() || fs.statSync(rt.abs).isDirectory(); } catch (_) { targetExists = false; }
@@ -1292,7 +1292,7 @@ const TOOLS = {
   sdk: { description: 'SDK : status (sondes) ou install (Windows/winget, dry possible).', danger: 'execute', mutating: true, pathArg: null, defDir: null, handler: hSdk },
   subagent: { description: 'Deleque a un/des sous-agent(s) : task (1 enfant) ou tasks[] (parallele x3).', danger: 'execute', mutating: false, pathArg: null, defDir: null, handler: hSubagentDirect },
   todo: { description: 'Liste de taches de session (add/list/done/clear).', danger: 'read', mutating: false, pathArg: null, defDir: null, handler: hTodo },
-  delete: { description: 'Supprime un fichier du projet (lecture prealable requise, confirmation operateur, annulable via instantane).', danger: 'write', mutating: true, pathArg: 'file', defDir: null, handler: hDelete },
+  delete: { description: 'Supprime un fichier OU un dossier du projet (lecture prealable requise pour un fichier, confirmation operateur, annulable via instantane).', danger: 'write', mutating: true, pathArg: 'file', defDir: null, handler: hDelete },
   rename: { description: 'Renomme/deplace un fichier (lecture prealable requise, cible neuve, confirmation, annulable).', danger: 'write', mutating: true, pathArg: 'from', defDir: null, handler: hRename },
   append: { description: 'Ajoute du texte a la fin d\'un fichier (cree le fichier si absent).', danger: 'write', mutating: true, pathArg: 'file', defDir: null, handler: hAppend },
   mkdir: { description: 'Cree un dossier (parents inclus, idempotent).', danger: 'write', mutating: true, pathArg: 'dir', defDir: null, handler: hMkdir },
@@ -1394,7 +1394,7 @@ function toOpenAISchema(profile, ctxTokens, opts) {
     sdk: { op: str('status|install.'), id: str('Sdk id.'), dry: { type: 'boolean' }, timeoutMs: { type: 'integer' } },
     subagent: { task: str('Task for one child.'), focus: str('Context for the child.'), readonly: { type: 'boolean' }, maxRounds: { type: 'integer' }, tasks: { type: 'array' } },
     todo: { op: str('add|list|done|clear.'), text: str('Task text (add).'), id: str('Task id (done).') },
-    delete: { file: str('Project-relative file path to delete (must have been read).') },
+    delete: { file: str('Project-relative file OR folder path to delete (a file must have been read first).') },
     rename: { from: str('Project-relative source path (must have been read).'), to: str('New project-relative path (must not exist).') },
     append: { file: str('Project-relative file path.'), content: str('Text to add at the end.') },
     mkdir: { dir: str('Project-relative directory to create.') },
@@ -1930,6 +1930,11 @@ async function executeTool(ctx, toolName, args, opts) {
 async function executeToolInner(ctx, toolName, args, opts) {
   opts = opts || {};
   args = args && typeof args === 'object' ? args : {};
+  // Suppression d'un dossier : le modele dit souvent dir/path au lieu de file.
+  // Meme cible, meme controle (confinement, approbation, verification disque).
+  if (toolName === 'delete' && (args.file === undefined || args.file === '') && (args.dir || args.path)) {
+    args = Object.assign({}, args, { file: args.dir || args.path });
+  }
   const t0 = Date.now();
   // P26-e: MCP tools (mcp__server__tool) take a dedicated path: admin
   // allowlist first, then the standard permission system, then the call.
@@ -1995,7 +2000,8 @@ async function executeToolInner(ctx, toolName, args, opts) {
   if (def.pathArg) {
     const raw = args[def.pathArg] === undefined || args[def.pathArg] === null || args[def.pathArg] === '' ? def.defDir : args[def.pathArg];
     if (raw === null || raw === undefined) return { status: 'error', reason: toolName + ': chemin requis (' + def.pathArg + ').', code: 'bad_args' };
-    resolved = resolveInRoot(ctx.root, raw);
+    // R4-6 : un chemin relatif se resout dans le dossier de travail ; la racine reste la limite.
+    resolved = resolveInRoot(ctx.root, require('./workdir').ancrer(ctx.workDir, raw));
     if (!resolved.ok) {
       recordCall(ctx, toolName, args, false, resolved.code, Date.now() - t0);
       // R1 : la raison porte deja le refus en francais (nomme la cible, dit que

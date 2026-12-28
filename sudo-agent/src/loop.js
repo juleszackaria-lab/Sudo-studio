@@ -1820,6 +1820,41 @@ async function toolsTurn(base, session, toolsCtx) {
     return { status: 'error', code: 'bad_project', error };
   }
 
+  // R4-6 : dossier de travail (sous-dossier de la racine) et refus hors racine.
+  // La racine reste la limite de confinement ; rien n'est lu ni ecrit hors d'elle.
+  const wd = require('./workdir');
+  const horsCible = wd.horsRacine(base.prompt, root);
+  if (horsCible) {
+    const texteHors = 'Refus : "' + horsCible + '" est hors du projet ouvert (' + root + '). Rien n\'a ete lu ni modifie hors du projet. ' +
+      'Pour travailler sur ce dossier, ouvrez-le dans l\'editeur (Fichier > Ouvrir le dossier), puis relancez.';
+    store.append(sessionId, { role: 'user', content: base.prompt });
+    store.append(sessionId, { role: 'assistant', content: texteHors });
+    try { onEvent({ type: 'message.done', text: texteHors, aborted: false }); } catch (_) {}
+    try { onEvent({ type: 'turn.done', turnId: corr, messageCount: (store.get(sessionId) || { messages: [] }).messages.length,
+      model: (provider && provider.model) || '', aborted: false, status: 'ECHEC', reason: 'hors_racine',
+      statusText: 'Echec', reasonText: 'Dossier hors du projet ouvert', filesModified: [], stopReason: 'out_of_root' }); } catch (_) {}
+    return { status: 'done', model: (provider && provider.model) || '', runStatus: 'ECHEC' };
+  }
+  let workDir = (session.meta && session.meta.workDir) || '';
+  const demandeDossier = wd.demande(base.prompt);
+  if (demandeDossier) {
+    const ok = wd.dossierDansRacine(root, demandeDossier);
+    if (!ok.ok) {
+      const texteDos = 'Dossier de travail impossible : "' + demandeDossier + '" (' + ok.reason + '). Rien n\'a ete modifie. Precisez un sous-dossier existant du projet.';
+      store.append(sessionId, { role: 'user', content: base.prompt });
+      store.append(sessionId, { role: 'assistant', content: texteDos });
+      try { onEvent({ type: 'message.done', text: texteDos, aborted: false }); } catch (_) {}
+      try { onEvent({ type: 'turn.done', turnId: corr, messageCount: (store.get(sessionId) || { messages: [] }).messages.length,
+        model: (provider && provider.model) || '', aborted: false, status: 'ECHEC', reason: 'dossier_travail',
+        statusText: 'Echec', reasonText: 'Dossier de travail invalide', filesModified: [], stopReason: 'bad_workdir' }); } catch (_) {}
+      return { status: 'done', model: (provider && provider.model) || '', runStatus: 'ECHEC' };
+    }
+    workDir = ok.rel;
+    store.update(sessionId, (s) => { if (!s.meta) s.meta = {}; s.meta.workDir = workDir; });
+  }
+  if (workDir) journal('info', 'dossier de travail', { workDir: workDir });
+  try { onEvent({ type: 'workdir', workDir: workDir || '' }); } catch (_) {}
+
   // P39-a: project map, rebuilt every turn (fresh in Build mode: files may
   // have changed). Agent AND chat share toolsTurn, so both get the map.
   // Journaled on first build and whenever the text changes (proof line).
@@ -2269,7 +2304,7 @@ async function toolsTurn(base, session, toolsCtx) {
   const projRules = loadProjectRules(home, root);
 
   const tctx = {
-    root, sessionId, session, store, log, corr, run, home, mode,
+    root, sessionId, session, store, log, corr, run, home, mode, workDir,
     userText: base.prompt, // R4-2c : le message courant (dossiers techniques nommes)
     ctxTokens, platformTools: route.tools, // P59: budget + routed surface
     backendUrl: process.env.SUDO_BACKEND_URL, backendToken: process.env.SUDO_BACKEND_TOKEN,
@@ -2480,8 +2515,27 @@ async function toolsTurn(base, session, toolsCtx) {
     journal('info', 'environnement', { lang: convLang, absents: envSnap.missing.slice(0, 10).join(',') });
   }
 
+  // R4-3 : une NOUVELLE tache part de la carte projet + la demande, pas des
+  // erreurs ni des suggestions anciennes. Une suite (continue, reprends,
+  // corrige ca...) garde l'historique. Regle volontairement simple.
+  // En cas de doute on garde l'historique (plus de contexte, jamais de fuite
+  // d'erreurs anciennes vers une vraie nouvelle tache).
+  const suiteRe = /\b(continu\w*|reprend\w*|encore|ensuite|suite|precedent\w*|ca|cela|celui|celle|meme|corrige (le|la|ca|cela)|termin\w*|finis\w*|finir|achev\w*|poursuiv\w*|rapport|verifi\w*|build|tests?|genera\w*)\b/i;
+  const nouvelleTache = intent.kind === 'ACTION' && !suiteRe.test(String(base.prompt || ''));
   const modelMessages = () => {
-    const stored = (store.get(sessionId) || { messages: [] }).messages.slice(-MAX_HISTORY);
+    const tout = (store.get(sessionId) || { messages: [] }).messages;
+    // Nouvelle tache : on retire l'historique d'AVANT la demande courante, mais
+    // on garde le tour en cours (ses appels d'outils et resultats) : sans eux le
+    // modele tourne en rond.
+    // Le debut du tour = la DEMANDE elle-meme (les relances du moteur, elles
+    // aussi stockees en role user, ne comptent pas). Introuvable : repli sur
+    // tout l'historique (plus de contexte, jamais moins).
+    const demandeTxt = String(base.prompt || '').trim();
+    let debutTour = -1;
+    for (let i = tout.length - 1; i >= 0; i--) {
+      if (tout[i].role === 'user' && String(tout[i].content || '').trim() === demandeTxt) { debutTour = i; break; }
+    }
+    const stored = (nouvelleTache && debutTour >= 0) ? tout.slice(debutTour) : tout.slice(-MAX_HISTORY);
     const out = toProviderMessages(stored, false);
     if (agentsMd) out.unshift({ role: 'system', content: 'Project instructions (AGENTS.md):\n' + filter(agentsMd) });
     let sys = modes.modeSystem(mode, profile, { lang: convLang, env: envSnap }); // P43-3: terse system on small; P53-5/7: language + environment
@@ -2494,7 +2548,7 @@ async function toolsTurn(base, session, toolsCtx) {
     if (platformText) out.splice(1, 0, { role: 'system', content: filter(platformText) });
     if (mapText) out.splice(1, 0, { role: 'system', content: mapText });
     // P65-D10: la liste des fichiers pertinents suit la carte du depot.
-    if (relevantText) out.splice(1 + (mapText ? 1 : 0), 0, { role: 'system', content: relevantText });
+    if (relevantText && !nouvelleTache) out.splice(1 + (mapText ? 1 : 0), 0, { role: 'system', content: relevantText });
     // P50-2: skills after map/preload (counted by the context estimate).
     if (skillsText) out.splice(1 + (mapText ? 1 : 0) + (preloadText ? 1 : 0), 0, { role: 'system', content: filter(skillsText) });
     if (recipeText) out.splice(1 + (mapText ? 1 : 0) + (preloadText ? 1 : 0) + (skillsText ? 1 : 0), 0,
@@ -2502,7 +2556,7 @@ async function toolsTurn(base, session, toolsCtx) {
     // P57(1): inventaire compact + propositions (noms et une ligne seulement).
     let extAt = 1 + (mapText ? 1 : 0) + (preloadText ? 1 : 0) + (skillsText ? 1 : 0) + (recipeText ? 1 : 0);
     if (extDigest) { out.splice(extAt, 0, { role: 'system', content: filter('EXTENSIONS DISPONIBLES\n' + extDigest) }); extAt += 1; }
-    if (extProposal) { out.splice(extAt, 0, { role: 'system', content: filter(extProposal) }); extAt += 1; }
+    if (extProposal && !nouvelleTache) { out.splice(extAt, 0, { role: 'system', content: filter(extProposal) }); extAt += 1; }
     if (mentionText) out.splice(extAt, 0, { role: 'system', content: filter(mentionText) });
     return out;
   };

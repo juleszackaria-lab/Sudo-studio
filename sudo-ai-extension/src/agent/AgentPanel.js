@@ -305,6 +305,7 @@ details.toolrow[open] pre { animation:none; }
 ${guardSnippet({ nonce: nonce })}
 <div id="hdr">
   <span class="title"><span class="codicon codicon-comment-discussion"></span>${titleText}</span>
+  <span id="wdBadge" class="wd" style="display:none" title="Les chemins relatifs de l agent se resolvent dans ce sous-dossier (confinement : racine du projet)"></span>
 ${modeBlock}  <label for="providerSel">Fournisseur</label>
   <select id="providerSel"></select>
   ${modelBlock}<span id="sandboxBadge" class="sandbox" title="Isolation : Mode restreint (L1). Pas de sandbox isol&eacute;e sur ce poste.">Mode restreint</span>
@@ -1504,13 +1505,19 @@ function renderSessions(list, current) {
   acts.className = "acts";
   var nb = document.createElement("button");
   nb.className = "btn sm";
-  nb.textContent = "Nouvelle session";
+  nb.textContent = "Nouvelle conversation";
   nb.addEventListener("click", function() { post({ type: "newSession" }); });
   acts.appendChild(nb);
   det.appendChild(acts);
   wrap.appendChild(det);
   thread.appendChild(wrap);
   stick();
+}
+function setWorkDir(w) {
+  var b = document.getElementById("wdBadge");
+  if (!b) return;
+  b.textContent = w ? ("Dossier de travail : " + w) : "";
+  b.style.display = w ? "" : "none";
 }
 window.addEventListener("message", function(ev) {
   var m = ev.data || {};
@@ -1520,6 +1527,7 @@ window.addEventListener("message", function(ev) {
   else if (m.type === "job") onJobMsg(m);
   else if (m.type === "delta") onDelta(m.text || "");
   else if (m.type === "change") onChangeMsg(m);
+  else if (m.type === "workdir") setWorkDir(m.workDir);
   else if (m.type === "tool") onToolMsg(m);
   else if (m.type === "part") onPart(m.properties || {});
   else if (m.type === "approval") renderApproval(m);
@@ -1531,7 +1539,7 @@ window.addEventListener("message", function(ev) {
     "Approbation : " + (m.status || "?") + (m.detail ? " - " + m.detail : "")); }
   else if (m.type === "sessions") renderSessions(m.sessions || [], m.current || null);
   else if (m.type === "sessionResumed") addStep("session",
-    m.id ? ("Session reprise : " + m.id) : "Nouvelle session au prochain envoi.");
+    m.id ? ("Session reprise : " + m.id) : "Nouvelle conversation au prochain envoi.");
   else if (m.type === "server") setServer(m);
   else if (m.type === "done") renderDone(m);
   else if (m.type === "error") renderError(m.message);
@@ -1728,6 +1736,7 @@ class AgentPanel {
         this.engine.on('approval_resolved', (d) => this._post({ type: 'approvalDone',
             id: d.reqId, decision: d.decision, status: d.status, detail: d.detail || '' }));
         this.engine.on('change', (d) => this._onChange(d));
+        this.engine.on('workdir', (d) => this._post({ type: 'workdir', workDir: (d && d.workDir) || '' }));
         this.engine.on('job', (d) => this._post(Object.assign({ type: 'job' }, d)));
         this.engine.on('done', (d) => this._onDone(d));
     }
