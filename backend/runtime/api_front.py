@@ -103,6 +103,18 @@ def _log(msg):
         pass
 
 
+def free_ram_gb():
+    """RAM disponible (Go) : /proc/meminfo (Linux) ou None. Jamais d'exception."""
+    try:
+        with open("/proc/meminfo", encoding="ascii") as f:
+            for line in f:
+                if line.startswith("MemAvailable:"):
+                    return round(int(line.split()[1]) / 1048576.0, 2)
+    except Exception:
+        pass
+    return None
+
+
 def free_port():
     s = socket.socket()
     s.bind(("127.0.0.1", 0))
@@ -139,6 +151,14 @@ def start_engine(engine_port=None, model=None, wait=True, timeout=420):
         env = dict(os.environ)
         env["SUDO_ENGINE_CHILD"] = "1"      # l'enfant ne relance jamais de front
         env["SUDO_HB_PORT"] = env.get("SUDO_ENGINE_HB_PORT") or env.get("SUDO_HB_PORT") or "6001"
+        # R5-B : repli progressif apres plantage natif (0 = normal)
+        _lvl = int(_STATE.get("level", 0))
+        env["SUDO_RETRY_LEVEL"] = str(_lvl)
+        if _lvl >= 1:
+            env["SUDO_N_BATCH_CAP"] = "128"
+            env["SUDO_N_THREADS_CAP"] = str(max(1, (os.cpu_count() or 2) // 2))
+        if _lvl >= 2:
+            env["SUDO_LLAMACPP_VARIANT"] = "compat"
         t0 = time.time()
         try:
             logdir = env.get("SUDO_STUDIO_LOGS") or ""
@@ -236,7 +256,9 @@ def watch(restart_delay_s=1.0, max_restarts=50, window_s=600, rapid_limit=5):
         _STATE["last_exit_name"] = describe_exit(code)
         _STATE["last_dead_at"] = time.time()
         life = (time.time() - (_STATE.get("last_started_at") or time.time()))
-        _log("MOTEUR MORT : %s (apres %.1f s de vie)" % (_STATE["last_exit_name"], life))
+        _STATE["level"] = min(2, int(_STATE.get("level", 0)) + 1)
+        _log("MOTEUR MORT : %s (apres %.1f s de vie) ram_libre_go=%s repli=%s"
+             % (_STATE["last_exit_name"], life, free_ram_gb(), _STATE["level"]))
         rapid = rapid + 1 if life < 5.0 else 0
         if rapid >= rapid_limit:
             _STATE["restart_suspended"] = True
@@ -262,27 +284,106 @@ _HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
         "content-length"}
 
 
-def _proxy(path, method):
+_REPLAYABLE = ("/v1/chat/completions", "/chat/completions")
+
+
+def _attempt(path, method, body, headers):
+    """Un aller-retour vers le moteur. Renvoie (Response, None) ou (None, raison).
+
+    La lecture de r.content est DANS le try : si le moteur meurt pendant
+    l'appel, c'est une raison, pas une exception non geree.
+    """
     base = engine_base()
+    try:
+        r = requests.request(method, base + path, headers=headers, data=body,
+                             params=request.args, stream=True, timeout=(5, 900))
+    except Exception as e:
+        return None, "connexion au moteur impossible : %s" % str(e)[:160]
+    try:
+        content = r.content
+    except Exception as e:
+        return None, "moteur mort pendant la reponse : %s" % str(e)[:160]
+    if r.status_code >= 500 and not engine_alive():
+        return None, "moteur mort pendant l'appel (HTTP %d)" % r.status_code
+    out_headers = [(k, v) for k, v in r.headers.items() if k.lower() not in _HOP]
+    return Response(content, status=r.status_code, headers=out_headers), None
+
+
+def _is_stream(body):
+    try:
+        return bool(json.loads(body or b"{}").get("stream"))
+    except Exception:
+        return False
+
+
+def _proxy(path, method):
+    """R5-B : un plantage pendant l'appel -> attendre la relance, rejouer UNE fois.
+
+    Le rejeu n'est fait que pour la generation (chat/completions, non streamee) :
+    relancer une generation est sur, relancer un effet de bord ne l'est pas.
+    Sinon : 503 explicite 'moteur d'inference redémarré', l'API reste vivante.
+    """
+    t0 = time.time()
     if not engine_alive():
         return _engine_down_response(path)
     headers = {k: v for k, v in request.headers.items() if k.lower() not in _HOP}
-    try:
-        r = requests.request(method, base + path, headers=headers,
-                             data=request.get_data() if method != "GET" else None,
-                             params=request.args, stream=True, timeout=(5, 900))
-    except Exception as e:
-        # moteur injoignable alors qu'il semble vivant : on ne ment pas
-        return _engine_down_response(path, detail=str(e))
-    if r.status_code == 503 or not engine_alive():
-        # le moteur est tombe pendant l'appel
-        if not engine_alive():
-            return _engine_down_response(path)
-    status = r.status_code
-    out_headers = [(k, v) for k, v in r.headers.items() if k.lower() not in _HOP]
-    body = r.content
-    resp = Response(body, status=status, headers=out_headers)
-    return resp
+    body = request.get_data() if method != "GET" else None
+    resp, why = _attempt(path, method, body, headers)
+    if resp is not None:
+        return resp
+    _log("APPEL ECHOUE sur %s apres %.1f s : %s" % (path, time.time() - t0, why))
+    replayable = method == "POST" and any(path.endswith(x) for x in _REPLAYABLE)
+    if not replayable or _is_stream(body):
+        return _engine_restarted_response(path, why, replayed=False)
+    # attendre la relance (non bloquant pour l'API : on attend ce seul appel)
+    ready = _wait_restart(timeout=180)
+    if not ready.get("ok"):
+        return _engine_restarted_response(path, why, replayed=False)
+    _log("REJEU UNIQUE de %s apres relance (repli=%s)" % (path, _STATE.get("level", 0)))
+    resp, why2 = _attempt(path, method, body, headers)
+    if resp is not None:
+        _log("REJEU REUSSI sur %s en %.1f s au total" % (path, time.time() - t0))
+        return resp
+    _log("REJEU ECHOUE sur %s : %s" % (path, why2))
+    return _engine_restarted_response(path, why2, replayed=True)
+
+
+def _wait_restart(timeout=180):
+    """Attend un NOUVEAU moteur qui repond /health (pas l'ancien mort).
+
+    wait_engine() abandonnerait tout de suite : le processus precedent est mort
+    et le superviseur n'a pas encore relance. Ici on attend la relance, sauf si
+    le superviseur a suspendu les relances (cas explicite, dit a l'appelant).
+    """
+    t0 = time.time()
+    base_pid = (_STATE.get("proc").pid if _STATE.get("proc") is not None else None)
+    while time.time() - t0 < timeout:
+        if _STATE.get("restart_suspended"):
+            return {"ok": False, "why": _STATE.get("suspend_reason")}
+        p = _STATE.get("proc")
+        if p is not None and p.poll() is None and p.pid != base_pid:
+            try:
+                r = requests.get(engine_base() + "/health", timeout=5)
+                if r.status_code == 200:
+                    return {"ok": True, "s": round(time.time() - t0, 1)}
+            except Exception:
+                pass
+        time.sleep(0.5)
+    return {"ok": False, "why": "pas de moteur relance apres %s s" % timeout}
+
+
+def _engine_restarted_response(path, why, replayed):
+    st = engine_status()
+    msg = ("Moteur d'inference redemarre apres un plantage natif (%s). L'API est "
+           "vivante. %s Reessayez dans quelques secondes."
+           % (st.get("last_exit_name") or "cause inconnue",
+              "La requete a ete rejouee une fois sans succes." if replayed
+              else "La requete n'a pas ete rejouee."))
+    payload = {"error": {"type": "engine_unavailable", "message": msg,
+                         "engine": st, "path": path, "replayed": replayed,
+                         "detail": (why or "")[:200]}}
+    _log("503 moteur redemarre sur %s (rejoue=%s) : %s" % (path, replayed, why))
+    return jsonify(payload), 503
 
 
 def _proxy_stream(path, method):
@@ -319,7 +420,7 @@ def _engine_down_response(path, detail=None):
     if detail:
         msg += " Detail : " + str(detail)[:160]
     payload = {"error": {"type": "engine_unavailable", "message": msg,
-                         "engine": st, "path": path}}
+                         "engine": st, "path": path, "replayed": False}}
     _log("503 sur %s : %s" % (path, msg))
     return jsonify(payload), 503
 

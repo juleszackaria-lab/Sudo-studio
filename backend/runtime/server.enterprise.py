@@ -1488,6 +1488,17 @@ def load_model_thread(model_id: str, force_download: bool = False, n_ctx: int = 
                         )
                         if _p62_n_batch:
                             _load_kw["n_batch"] = int(_p62_n_batch)
+                        # R5-B : repli apres plantage natif (pilote par api_front.py).
+                        # Plafonds passes par l'environnement, jamais en augmentation.
+                        _cap_b = os.environ.get("SUDO_N_BATCH_CAP")
+                        if _cap_b and str(_cap_b).isdigit():
+                            _load_kw["n_batch"] = min(int(_load_kw.get("n_batch", 512)), int(_cap_b))
+                        _cap_t = os.environ.get("SUDO_N_THREADS_CAP")
+                        if _cap_t and str(_cap_t).isdigit():
+                            _load_kw["n_threads"] = max(1, min(int(_load_kw["n_threads"]), int(_cap_t)))
+                        dlog("[R5] reglages de chargement : n_ctx=%s n_batch=%s n_threads=%s grammaire=(a l'appel) repli=%s"
+                             % (eff_n_ctx, _load_kw.get("n_batch", "defaut"), _load_kw["n_threads"],
+                                os.environ.get("SUDO_RETRY_LEVEL", "0")))
                         _t_load = time.time()
                         llm = Llama(**_load_kw)
                     finally:
