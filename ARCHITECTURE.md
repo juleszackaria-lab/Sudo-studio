@@ -66,7 +66,7 @@ Modèle par défaut : `Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF` (Q4_K_M).
 Catalogue connu : variantes Qwen2.5-Coder 1.5B/3B/7B/14B (+ table
 mémoire indicative dans le code, **non mesurée sur PC**).
 
-## Extension — 13 panneaux
+## Extension — 16 panneaux
 
 `CentralMgmt, Chat, DevOps, Doctor, Duplication, Environment, License,
 Logs, ProjectAnalysis, Providers, Runtime, SDK, Security`.

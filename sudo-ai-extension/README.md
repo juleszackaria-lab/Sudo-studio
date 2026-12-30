@@ -1,7 +1,7 @@
 # Extension Sudo Studio (VSCode / VSCodium)
 
 Assistant de code IA **local d'abord** : l'extension est l'interface
-(13 panneaux + 90 commandes) ; l'intelligence vient du backend
+(16 panneaux + 60 commandes) ; l'intelligence vient du backend
 (`:5000`) et du runtime IA local (`:6000`, GGUF). Aucun compte cloud,
 aucune télémétrie.
 

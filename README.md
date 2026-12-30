@@ -1,9 +1,50 @@
 # Sudo Studio
 
-Assistant de code IA fonctionnant **100 % en local** : éditeur marbré
-(VSCodium), backend Node.js, runtime Python (modèle GGUF) et extension
-d'assistant. Aucun appel réseau vers un fournisseur IA par défaut ;
-l'inférence tourne sur la machine via le runtime local.
+[![CI](https://github.com/juleszackaria-lab/Sudo-studio/actions/workflows/00-test-suite.yml/badge.svg)](https://github.com/juleszackaria-lab/Sudo-studio/actions/workflows/00-test-suite.yml)
+[![Licence](https://img.shields.io/badge/licence-propriétaire-lightgrey)](LICENSE)
+
+<!-- Capture héros (panneau Agent ou Doctor) : à ajouter, par exemple docs/screenshots/hero.png -->
+
+**Un assistant de code IA qui tourne sur votre PC.** Par défaut, aucun fournisseur
+cloud n'est appelé : l'inférence s'exécute sur votre machine, avec un modèle GGUF local.
+
+Un agent modifie votre projet après votre approbation des actions sensibles ; Doctor
+diagnostique votre système et propose des corrections ; le SDK Manager installe 11 outils de développement.
+
+Trois éditions (Community, Team, Enterprise), licence hors ligne signée Ed25519, installeur Windows x64.
+
+**[Fonctionnalités](docs/FEATURES.md) · [Installation](#installation-développement) · [Architecture](ARCHITECTURE.md) · [Build](BUILD.md) · [Sécurité](SECURITY.md)**
+
+## Panneaux × Éditions
+
+<!-- BEGIN panels-editions (genere par scripts/ci/gen-panels-table.js : ne pas editer a la main) -->
+**16 panneaux** dans l'extension (liste `PANELS` de `scripts/ci/panel-render-test.js`). ✓ = inclus dans l'édition, — = non inclus.
+
+| Panneau | Ce que vous y faites | Community | Team | Enterprise |
+|---|---|:---:|:---:|:---:|
+| Doctor | diagnostic système, AutoFix | ✓ | ✓ | ✓ |
+| SDK Manager | 11 SDK : installer, réparer, désinstaller | ✓ | ✓ | ✓ |
+| SDK Install | installations suivies et journalisées | ✓ | ✓ | ✓ |
+| Sudo Agent | agent qui modifie le projet, avec approbations | — | ✓ | ✓ |
+| Chat IA | discussion avec lecture du projet | ✓ | ✓ | ✓ |
+| Runtime & modèles | modèles GGUF, sélection, téléchargement explicite | ✓ | ✓ | ✓ |
+| DevOps | Dockerfile, compose, CI/CD, Kubernetes | — | ✓ | ✓ |
+| Environnements reproductibles | snapshot, export, synchronisation (clonage : Team et plus) | ✓ | ✓ | ✓ |
+| Audit de sécurité | accès, secrets, dépendances | — | — | ✓ |
+| Duplication entreprise | duplication d'environnements à grande échelle | — | — | ✓ |
+| Gestion centrale | utilisateurs, politiques, configuration, audit | — | — | ✓ |
+| Licence | activer une clé hors ligne, voir l'édition | ✓ | ✓ | ✓ |
+| Fournisseurs IA | local ou compatible OpenAI, test de connexion | ✓ | ✓ | ✓ |
+| Analyse de projet | stack, dépendances, sécurité, qualité | ✓ | ✓ | ✓ |
+| Journaux | journaux techniques unifiés | ✓ | ✓ | ✓ |
+| Extensions d'agent | MCP, skills, commandes, agents, règles | ✓ | ✓ | ✓ |
+
+Détail par panneau, avec le fichier source : [`docs/FEATURES.md`](docs/FEATURES.md). Le « Panneau Reproductible » s'ouvre dans toutes les éditions ; seul son clonage est réservé à Team et plus (garde sur `cloneEnvironment`).
+<!-- END panels-editions -->
+
+## État du dépôt, preuves par lot
+
+Le tableau ci-dessous est destiné aux auditeurs : chaque affirmation indique comment la vérifier.
 
 > État du dépôt, vérifié le 2026-12-09 (commit `d01796c`, branche `main`).
 > Chaque affirmation ci-dessous indique COMMENT la vérifier ; aucune n'est
@@ -39,7 +80,7 @@ graphique des panneaux hors CI, captures d'écran.
 |---|---|---|---|
 | `backend/server.js` | API REST + Socket.IO (auth, chat, licences, doctor, devops) | `:5000` | suites P1–P27 vertes |
 | `backend/runtime/server.enterprise.py` | Inférence locale (GGUF via llama-cpp), API OpenAI-compatible | `:6000` | `/health`, `/v1/models` (testé avec mocks ; essai modèle réel sur PC = en attente) |
-| `sudo-ai-extension/` | Extension : 13 panneaux (chat, agent, doctor, sécurité…) | F5 / VSIX | `test-extension-complete.js` 102/102 |
+| `sudo-ai-extension/` | Extension : 16 panneaux (chat, agent, doctor, sécurité…) | F5 / VSIX | `test-extension-complete.js` 102/102 |
 | `sudo-agent/` | Serveur agent local (stdlib uniquement, sandbox L1) | spawn local | `sudo-agent/README.md` |
 | `vscodium/` | Sources de l'éditeur marbré à la packaging | — | workflow `03-package.yml` |
 | `scripts/pc-verify.ps1` | Vérification pré-build sur PC Windows réel | PC | 12 sections, modèle L1 |
@@ -126,6 +167,10 @@ puis `SUDO_LIVE=1 npm test` quand runtime + backend tournent.
 
 | Document | Contenu |
 |---|---|
+| [`docs/FEATURES.md`](docs/FEATURES.md) | Un paragraphe par panneau, avec le fichier source |
+| [`docs/INDEX.md`](docs/INDEX.md) | Les 78 documents classés (architecture, installation, sécurité, rapports, bench) |
+| [`docs/DUE_DILIGENCE.md`](docs/DUE_DILIGENCE.md) | Dossier de cession : périmètre, transfert, inventaire tiers, métriques |
+| [`LICENSE`](LICENSE) | Licence propriétaire (les composants tiers gardent leur licence) |
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | Composants, ports, flux de données |
 | [`BUILD.md`](BUILD.md) | Reconstruction depuis zéro (dev + packaging CI) |
 | [`LICENSING.md`](LICENSING.md) | Clés, éditions, cérémonie PROD |

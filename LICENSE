@@ -1,0 +1,41 @@
+Sudo Studio : licence propriétaire
+
+Copyright (c) 2026 Sudo Studio. Tous droits réservés.
+Titulaire des droits : [à compléter par le titulaire légal avant publication]
+
+1. Objet. Ce dépôt et les logiciels qu'il contient (éditeur marbré Sudo Studio,
+   backend, runtime, extension d'assistant, agent local, paquets d'installation)
+   sont la propriété de leur titulaire. Ils ne sont pas un logiciel libre ni
+   open source.
+
+2. Droits accordés. Aucun droit d'utilisation, de copie, de modification,
+   de redistribution ou de sous-licence n'est accordé, sauf :
+   a) l'utilisation du produit installé à partir d'un paquet officiel, dans
+      les conditions de l'édition et de la clé de licence obtenues ;
+   b) la lecture du code source à des fins d'évaluation, d'audit ou de
+      préparation d'une cession, sans copie hors du périmètre de cette évaluation.
+
+3. Interdits. Sans accord écrit du titulaire, sont interdits : la redistribution
+   du code ou des paquets, la mise à disposition comme service, le contournement
+   des vérifications de licence (clés, éditions, sceau, révocation), et
+   l'usage de clés qui n'ont pas été émises pour vous.
+
+4. Licences clés. Les clés de licence sont signées hors ligne (Ed25519) et
+   restent soumises à l'édition achetée. Leur procédure est décrite dans
+   LICENSING.md.
+
+5. Composants tiers. Les composants tiers gardent leur propre licence et ne
+   sont pas couverts par la présente. Leur liste et leurs obligations figurent
+   dans THIRD_PARTY_NOTICES.md, sudo-ai-extension/THIRD_PARTY_NOTICES.md et
+   sudo-agent/THIRD_PARTY_NOTICES.md. En particulier :
+   - vscodium/ (sources de l'éditeur marbré) : licence MIT d'origine, voir vscodium/LICENSE ;
+   - les modèles GGUF ne sont pas redistribués : ils sont téléchargés par
+     l'utilisateur, sous la licence de leur éditeur (voir models-manifest.json).
+
+6. Absence de garantie. Le logiciel est fourni « en l'état », sans garantie
+   d'aucune sorte. Les limites connues sont décrites dans le README.
+
+7. Droit applicable. [à compléter par le titulaire]
+
+Ce texte est un modèle de licence propriétaire. Il doit être relu par un
+conseil juridique avant d'être utilisé dans une cession.
